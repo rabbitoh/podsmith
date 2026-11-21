@@ -21,6 +21,7 @@ class Capabilities(BaseModel):
     languages: list[str] = Field(default_factory=lambda: ["en"])
     seed_deterministic: bool = True
     tools: list[str] = Field(default_factory=list)  # tools worker: transcribe, separate, denoise, vad
+    batch_size: int = 1  # >1: worker renders several lines per GPU call via /synthesize_batch
 
 
 class ModelInfo(BaseModel):
@@ -77,6 +78,10 @@ class SynthResult(BaseModel):
     engine_version: str
     seed: int = 0
     warnings: list[str] = Field(default_factory=list)
+
+
+class SynthBatchRequest(BaseModel):
+    items: list[SynthRequest]
 
 
 class DesignRequest(BaseModel):

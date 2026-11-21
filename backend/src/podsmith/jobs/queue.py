@@ -22,6 +22,7 @@ LANES: dict[str, str] = {
     "moss_scene": "gpu",
     "selftest": "gpu",
     "backchannel_bank": "gpu",
+    "starter_voices": "gpu",
     "mix": "cpu",
     "export": "cpu",
     "peaks": "cpu",
@@ -104,6 +105,26 @@ def claim_next(lane: str, prefer_engine: str | None = None) -> dict[str, Any] | 
     job = get(row["id"])
     bus.publish("job.started", job=job)
     return job
+
+
+def claim_batch(type_: str, engine: str, exclude_id: str, limit: int) -> list[dict[str, Any]]:
+    """Atomically claim up to `limit` more queued jobs of a type for the same engine (batched synthesis)."""
+    if limit <= 0:
+        return []
+    with database.transaction() as conn:
+        rows = conn.execute(
+            "SELECT id FROM jobs WHERE status='queued' AND type=? AND engine=? AND id<>?"
+            " ORDER BY priority ASC, created_at ASC LIMIT ?",
+            (type_, engine, exclude_id, limit),
+        ).fetchall()
+        ids = [r["id"] for r in rows]
+        now = now_iso()
+        for jid in ids:
+            conn.execute("UPDATE jobs SET status='running', started_at=?, attempts=attempts+1 WHERE id=?", (now, jid))
+    jobs = [get(j) for j in ids]
+    for j in jobs:
+        bus.publish("job.started", job=j)
+    return jobs
 
 
 def progress(job_id: str, fraction: float, message: str | None = None) -> None:

@@ -60,6 +60,7 @@ MANIFEST = EngineManifest(
         clone=True, design=True, instruct=False, emotion_tags=False, nonverbal_tags={}, speed_native=False,
         dialogue_native=False, max_chars=350, sample_rate=24000,
         languages=["en", "zh", "ja", "ko", "de", "fr", "ru", "pt", "es", "it"], seed_deterministic=True,
+        batch_size=4,
     ),
 )
 
@@ -145,25 +146,52 @@ class Qwen3Adapter(EngineAdapter):
                 self._prompts.pop(next(iter(self._prompts)))
         return self._prompts[key]
 
+    @staticmethod
+    def _max_tokens(texts: list[str]) -> int:
+        """Cap generation length: runaway generation (wrong transcript, no EOS) otherwise runs to 2048 tokens
+        (~160 s). The 12 Hz codec emits ~12.5 tokens/s; allow ~2× the expected speech duration plus 4 s."""
+        longest = max(len(t) for t in texts)
+        return int(min(2048, 12.5 * (longest / 15.0 * 2 + 4)))
+
+    def _gen_kwargs(self, req: SynthRequest) -> dict[str, Any]:
+        return {k: req.params[k] for k in ("temperature", "top_p", "top_k", "repetition_penalty") if k in req.params}
+
     def synthesize(self, req: SynthRequest) -> SynthResult:
-        model = req.model or MANIFEST.default_model
-        if model != "qwen3-base-1.7b":
-            raise EngineError("BAD_REQUEST", "synthesize requires the clone model (qwen3-base-1.7b)")
-        tts = self._get(model)
-        warnings: list[str] = []
-        if req.delivery.emotion != "neutral" or req.delivery.direction:
-            warnings.append("Qwen3 clone model has no emotion control; rendered neutral")
-        prompt = self._prompt(tts, req)
-        _seed(req.seed)
-        gen: dict[str, Any] = {}
-        for k in ("temperature", "top_p", "top_k", "repetition_penalty"):
-            if k in req.params:
-                gen[k] = req.params[k]
-        wavs, sr = tts.generate_voice_clone(text=req.text, language="English", voice_clone_prompt=prompt, **gen)
-        audio = to_numpy(wavs[0])
-        dur = write_wav(req.out_path, audio, sr)
-        return SynthResult(out_path=req.out_path, sample_rate=sr, duration_ms=dur, engine_version=ENGINE_VERSION,
-                           seed=req.seed, warnings=warnings)
+        return self.synthesize_batch([req])[0]
+
+    def synthesize_batch(self, items: list[SynthRequest]) -> list[SynthResult]:
+        """Batched cloning: one generate() call for several lines (≈3.5× throughput at batch 4 on an RTX 4080 SUPER)."""
+        if not items:
+            return []
+        for req in items:
+            if (req.model or MANIFEST.default_model) != "qwen3-base-1.7b":
+                raise EngineError("BAD_REQUEST", "synthesize requires the clone model (qwen3-base-1.7b)")
+        tts = self._get("qwen3-base-1.7b")
+        prompts = []
+        for req in items:
+            items_for_voice = self._prompt(tts, req)
+            prompts.append(items_for_voice[0])
+        # ICL and x-vector prompts are not mixed in one batch
+        results: list[SynthResult | None] = [None] * len(items)
+        groups: dict[bool, list[int]] = {}
+        for i, p in enumerate(prompts):
+            groups.setdefault(bool(p.x_vector_only_mode), []).append(i)
+        for idxs in groups.values():
+            batch = [items[i] for i in idxs]
+            _seed(batch[0].seed)
+            wavs, sr = tts.generate_voice_clone(
+                text=[r.text for r in batch], language=["English"] * len(batch),
+                voice_clone_prompt=[prompts[i] for i in idxs], max_new_tokens=self._max_tokens([r.text for r in batch]),
+                **self._gen_kwargs(batch[0]),
+            )
+            for i, req, wav in zip(idxs, batch, wavs, strict=True):
+                warnings: list[str] = []
+                if req.delivery.emotion != "neutral" or req.delivery.direction:
+                    warnings.append("Qwen3 clone model has no emotion control; rendered neutral")
+                dur = write_wav(req.out_path, to_numpy(wav), sr)
+                results[i] = SynthResult(out_path=req.out_path, sample_rate=sr, duration_ms=dur,
+                                         engine_version=ENGINE_VERSION, seed=req.seed, warnings=warnings)
+        return [r for r in results if r is not None]
 
     def design(self, req: DesignRequest) -> list[SynthResult]:
         model = req.model or "qwen3-design-1.7b"
@@ -174,7 +202,8 @@ class Qwen3Adapter(EngineAdapter):
         for i in range(req.n):
             seed = req.seed + i
             _seed(seed)
-            wavs, sr = tts.generate_voice_design(text=req.text, instruct=req.description, language="English")
+            wavs, sr = tts.generate_voice_design(text=req.text, instruct=req.description, language="English",
+                                                 max_new_tokens=self._max_tokens([req.text]))
             path = out_dir / f"candidate_{i + 1}.wav"
             dur = write_wav(path, to_numpy(wavs[0]), sr)
             results.append(SynthResult(out_path=str(path), sample_rate=sr, duration_ms=dur,

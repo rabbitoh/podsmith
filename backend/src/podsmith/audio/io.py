@@ -34,10 +34,27 @@ def duration_ms(path: Path | str) -> int:
     return int(round(info.frames * 1000 / info.samplerate))
 
 
+def resample(x: np.ndarray, sr_in: int, sr_out: int = SR) -> np.ndarray:
+    """High-quality polyphase resampling (scipy), avoiding a subprocess per take."""
+    if sr_in == sr_out:
+        return x.astype(np.float32, copy=False)
+    from math import gcd
+
+    from scipy.signal import resample_poly
+
+    g = gcd(sr_in, sr_out)
+    return resample_poly(x, sr_out // g, sr_in // g).astype(np.float32)
+
+
 def ingest(src: Path | str, dst: Path | str, speed: float = 1.0) -> Path:
-    """Engine output -> 48 kHz mono float WAV (soxr), optional pitch-preserving tempo change."""
-    filters = ffmpeg.atempo_chain(speed) if abs(speed - 1.0) > 1e-3 else []
-    return ffmpeg.to_wav(src, dst, SR, 1, extra_filters=filters)
+    """Engine output -> 48 kHz mono float WAV, optional pitch-preserving tempo change (FFmpeg atempo)."""
+    if abs(speed - 1.0) > 1e-3:
+        return ffmpeg.to_wav(src, dst, SR, 1, extra_filters=ffmpeg.atempo_chain(speed))
+    try:
+        x, sr = read(src)
+    except Exception:
+        return ffmpeg.to_wav(src, dst, SR, 1)
+    return write(dst, resample(x, sr, SR))
 
 
 def rms_db(x: np.ndarray) -> float:

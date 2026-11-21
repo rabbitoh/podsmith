@@ -71,6 +71,10 @@ class WorkerClient:
     def synthesize(self, req: SynthRequest) -> SynthResult:
         return SynthResult.model_validate(self._call("POST", "/synthesize", req.model_dump()))
 
+    def synthesize_batch(self, items: list[SynthRequest]) -> list[SynthResult]:
+        body = {"items": [i.model_dump() for i in items]}
+        return [SynthResult.model_validate(r) for r in self._call("POST", "/synthesize_batch", body)]
+
     def design(self, req: DesignRequest) -> list[SynthResult]:
         return [SynthResult.model_validate(r) for r in self._call("POST", "/design", req.model_dump())]
 

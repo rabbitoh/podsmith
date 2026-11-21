@@ -35,6 +35,7 @@ from .protocol import (
     DialogueRequest,
     LoadRequest,
     SeparateRequest,
+    SynthBatchRequest,
     SynthRequest,
     TranscribeRequest,
     VadRequest,
@@ -94,6 +95,10 @@ def build_app(adapter: EngineAdapter, token: str) -> FastAPI:
     @app.post("/synthesize")
     def synthesize(req: SynthRequest) -> dict[str, Any]:
         return locked(lambda: adapter.synthesize(req)).model_dump()
+
+    @app.post("/synthesize_batch")
+    def synthesize_batch(req: SynthBatchRequest) -> list[dict[str, Any]]:
+        return [r.model_dump() for r in locked(lambda: adapter.synthesize_batch(req.items))]
 
     @app.post("/design")
     def design(req: DesignRequest) -> list[dict[str, Any]]:

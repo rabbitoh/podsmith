@@ -65,6 +65,10 @@ class EngineAdapter:
     def synthesize(self, req: SynthRequest) -> SynthResult:
         raise EngineError("UNSUPPORTED", "synthesize not supported by this engine")
 
+    def synthesize_batch(self, items: list[SynthRequest]) -> list[SynthResult]:
+        """Render several lines; engines with real batching override this (default: sequential)."""
+        return [self.synthesize(r) for r in items]
+
     def design(self, req: DesignRequest) -> list[SynthResult]:
         raise EngineError("UNSUPPORTED", "voice design not supported by this engine")
 
@@ -87,7 +91,7 @@ class EngineAdapter:
     # optional ----------------------------------------------------------------------------------
     def download(self, models: list[str] | None = None) -> None:
         """Download model weights (called by `<worker> --download`)."""
-        return None
+        return
 
     def extra_routes(self, app: FastAPI) -> None:
         return None

@@ -55,15 +55,15 @@ def _engine_for_line(line: dict[str, Any]) -> str | None:
 def enqueue_lines(pid: str, line_ids: list[str], priority: int = 5, extra: dict[str, Any] | None = None) -> list[str]:
     jobs = []
     active = {j["ref_id"] for j in queue.list_jobs("queued,running", pid, limit=100000) if j["type"] == "synthesize"}
-    for lid in line_ids:
-        if lid in active and not extra:
-            continue
+    todo = [lid for lid in line_ids if extra or lid not in active]
+    # Mark queued *before* enqueueing: workers start immediately and must not have their result overwritten.
+    projects.mark_queued(todo)
+    for lid in todo:
+        bus.publish("line.status", project_id=pid, line_id=lid, status="queued")
+    for lid in todo:
         line = projects.get_line(lid)
         jobs.append(queue.enqueue("synthesize", {"line_id": lid, **(extra or {})}, project_id=pid, ref_id=lid,
                                   priority=priority, engine=_engine_for_line(line)))
-    projects.mark_queued(line_ids)
-    for lid in line_ids:
-        bus.publish("line.status", project_id=pid, line_id=lid, status="queued")
     return jobs
 
 

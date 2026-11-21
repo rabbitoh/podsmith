@@ -65,7 +65,7 @@ MANIFEST = EngineManifest(
     capabilities=Capabilities(
         clone=True, design=True, instruct=True, emotion_tags=True, nonverbal_tags=TAGS, speed_native=True,
         dialogue_native=True, max_chars=600, sample_rate=SR, seed_deterministic=True,
-        tools=["transcribe", "separate", "denoise", "vad"],
+        tools=["transcribe", "separate", "denoise", "vad"], batch_size=4,
     ),
 )
 

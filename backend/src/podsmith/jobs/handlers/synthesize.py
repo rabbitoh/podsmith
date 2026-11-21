@@ -6,6 +6,7 @@ import hashlib
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from ...util.hashing import sha256_obj
 from ...util.ids import new_id
 from ...voices import service as voices
 from ...voices.segment import split_sentences
+from .. import queue
 from ..scheduler import JobContext, handler
 
 log = logging.getLogger("podsmith.synth")
@@ -150,10 +152,26 @@ def mark_line_error(line_id: str, message: str) -> None:
     bus.publish("line.status", project_id=line["project_id"], line_id=line_id, status="error", error=message)
 
 
-@handler("synthesize")
-def synthesize_line(ctx: JobContext) -> dict[str, Any]:
-    s: Services = ctx.services
-    line_id = ctx.payload["line_id"]
+@dataclass
+class Prep:
+    """Everything needed to render one line, resolved once."""
+
+    line: dict[str, Any]
+    project_id: str
+    voice: dict[str, Any]
+    ref: VoiceRef
+    engine_id: str
+    model: str
+    version: str
+    params: dict[str, Any]
+    base_seed: int
+    input_hash: str
+    take_dir: Path
+    force: bool
+
+
+def prepare(s: Services, line_id: str, payload: dict[str, Any]) -> Prep | dict[str, Any]:
+    """Resolve a line for rendering. Returns a Prep, or a result dict when nothing needs rendering."""
     line = projects.get_line(line_id)
     project_id = line["project_id"]
     if line["kind"] not in ("speech", "backchannel"):
@@ -172,40 +190,52 @@ def synthesize_line(ctx: JobContext) -> dict[str, Any]:
         raise PodsmithError("ENGINE_NOT_INSTALLED", f"Engine '{engine_id}' is not installed", 409)
     manifest = s.registry.manifest(engine_id)
     model = clone_model(s, engine_id)
-    params = {**(speaker.get("engine_params") or {}), **(ctx.payload.get("params") or {})}
-
-    base_seed = ctx.payload.get("seed")
+    params = {**(speaker.get("engine_params") or {}), **(payload.get("params") or {})}
+    base_seed = payload.get("seed")
     if base_seed is None:
         base_seed = line["seed"] if line.get("seed") is not None else default_seed(line_id)
-    base_seed = int(base_seed)
     d = dmod.normalize(line.get("delivery"), voice.get("default_delivery")).model_dump()
-    h = input_hash(engine_id, manifest.version, model, ref.anchor_sha, line["text"], d, base_seed, params)
-
-    if not ctx.payload.get("force"):
+    h = input_hash(engine_id, manifest.version, model, ref.anchor_sha, line["text"], d, int(base_seed), params)
+    force = bool(payload.get("force"))
+    if not force:
         existing = projects.find_take_by_hash(line_id, h)
         if existing:
             qa = existing.get("qa") or {}
             projects.select_take(line_id, existing["id"], status="ready" if qa.get("passed", True) else "qa_failed")
             bus.publish("line.status", project_id=project_id, line_id=line_id, status="ready", take_id=existing["id"])
             return {"take_id": existing["id"], "cached": True}
+    return Prep(line=line, project_id=project_id, voice=voice, ref=ref, engine_id=engine_id, model=model,
+                version=manifest.version, params=params, base_seed=int(base_seed), input_hash=h,
+                take_dir=s.cfg.sub("projects", project_id, "takes", line_id), force=force)
 
-    projects.set_line_status(line_id, "rendering")
-    bus.publish("line.status", project_id=project_id, line_id=line_id, status="rendering")
+
+def _max_retries() -> int:
     qa_cfg = settings.get_setting("qa", {})
-    retries = int(qa_cfg.get("max_retries", 2)) if qa_cfg.get("enabled", True) else 0
-    take_dir = s.cfg.sub("projects", project_id, "takes", line_id)
+    return int(qa_cfg.get("max_retries", 2)) if qa_cfg.get("enabled", True) else 0
 
-    best: dict[str, Any] | None = None
-    attempts_log: list[dict[str, Any]] = []
-    for attempt in range(retries + 1):
+
+def _set_rendering(p: Prep) -> None:
+    projects.set_line_status(p.line["id"], "rendering")
+    bus.publish("line.status", project_id=p.project_id, line_id=p.line["id"], status="rendering")
+
+
+def render_single(s: Services, p: Prep, ctx: JobContext, first: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Retry loop for one line. `first` is an already-rendered (failed) attempt from a batch."""
+    retries = _max_retries()
+    best: dict[str, Any] | None = first
+    attempts_log: list[dict[str, Any]] = list(first["attempts"]) if first else []
+    start = 1 if first else 0
+    for attempt in range(start, retries + 1):
+        if best is not None and best["qa"].passed:
+            break
         ctx.check_cancelled()
-        seed_i = base_seed + attempt * 7919
+        seed_i = p.base_seed + attempt * 7919
         take_id = new_id()
-        path = take_dir / f"{take_id}.wav"
-        ctx.progress(0.1 + 0.8 * attempt / (retries + 1), f"Rendering ({engine_id})" + (f" retry {attempt}" if attempt else ""))
-        res = synthesize_text(s, engine_id, ref, line["text"], line.get("delivery"), seed_i, path, params,
-                              check=ctx.check_cancelled, defaults=voice.get("default_delivery"))
-        qa, words = run_qa(s, engine_id, line["text"], res["audio"], path, res["post_speed"])
+        path = p.take_dir / f"{take_id}.wav"
+        ctx.progress(0.1 + 0.8 * attempt / (retries + 1), f"Rendering ({p.engine_id})" + (f" retry {attempt}" if attempt else ""))
+        res = synthesize_text(s, p.engine_id, p.ref, p.line["text"], p.line.get("delivery"), seed_i, path, p.params,
+                              check=ctx.check_cancelled, defaults=p.voice.get("default_delivery"))
+        qa, words = run_qa(s, p.engine_id, p.line["text"], res["audio"], path, res["post_speed"])
         attempts_log.append({"seed": seed_i, "passed": qa.passed, "reasons": qa.reasons})
         cand = {"take_id": take_id, "path": path, "seed": seed_i, "res": res, "qa": qa, "words": words}
         if best is None or qa.score() < best["qa"].score():
@@ -214,38 +244,150 @@ def synthesize_line(ctx: JobContext) -> dict[str, Any]:
             best = cand
         else:
             path.unlink(missing_ok=True)
-        if qa.passed:
-            break
     assert best is not None
-    for leftover in take_dir.glob("*.mock.json"):
+    best["attempts"] = attempts_log
+    return save_take(s, p, best)
+
+
+def save_take(s: Services, p: Prep, best: dict[str, Any]) -> dict[str, Any]:
+    line_id = p.line["id"]
+    for leftover in p.take_dir.glob("*.mock.json"):
         if not Path(str(leftover)[: -len(".mock.json")]).exists():
             leftover.unlink(missing_ok=True)
-
     res = best["res"]
     qa: QaReport = best["qa"]
     qa_dict = qa.to_dict()
-    qa_dict["attempts"] = attempts_log
+    qa_dict["attempts"] = best.get("attempts", [])
     take = {
-        "id": best["take_id"], "line_id": line_id, "input_hash": h, "engine": engine_id, "model_id": res["model"],
-        "engine_version": res["engine_version"], "seed": best["seed"],
-        "params_json": {"params": params, "delivery": res["delivery"], "warnings": res["warnings"],
-                        "post_speed": res["post_speed"], "rtf": round(res["rtf"], 3)},
+        "id": best["take_id"], "line_id": line_id, "input_hash": p.input_hash, "engine": p.engine_id,
+        "model_id": res["model"], "engine_version": res["engine_version"], "seed": best["seed"],
+        "params_json": {"params": p.params, "delivery": res["delivery"], "warnings": res["warnings"],
+                        "post_speed": res["post_speed"], "rtf": round(res["rtf"], 3), "batched": res.get("batched", 1)},
         "path": str(best["path"]), "duration_ms": res["duration_ms"], "sample_rate": aio.SR,
         "qa_json": qa_dict, "word_timings_json": best["words"],
     }
     projects.insert_take(take)
+    line = projects.get_line(line_id)
     prev = projects.get_take(line["selected_take_id"]) if line.get("selected_take_id") else None
     prev_passed = bool(prev and (prev.get("qa") or {}).get("passed", True))
-    select = qa.passed or not prev or not prev_passed or bool(ctx.payload.get("force"))
+    select = qa.passed or not prev or not prev_passed or p.force
     status = "ready" if qa.passed else "qa_failed"
     if select:
         projects.select_take(line_id, take["id"], status=status, warnings=res["warnings"])
     else:
         projects.set_line_status(line_id, "ready")
-    bus.publish("line.status", project_id=project_id, line_id=line_id, status=status if select else "ready",
+    bus.publish("line.status", project_id=p.project_id, line_id=line_id, status=status if select else "ready",
                 take_id=take["id"])
-    _record_rtf(s, engine_id, res["model"], res["rtf"])
+    _record_rtf(s, p.engine_id, res["model"], res["rtf"])
     return {"take_id": take["id"], "qa": qa_dict, "url": files.url_for(take["path"]), "selected": select}
+
+
+def _batchable(s: Services, p: Prep) -> bool:
+    caps = s.registry.manifest(p.engine_id).capabilities
+    if caps.batch_size <= 1 or p.force:
+        return False
+    d = dmod.normalize(p.line.get("delivery"), p.voice.get("default_delivery"))
+    _, post_speed = dmod.split_speed(d, caps)
+    text, _ = map_tags(p.line["text"], caps.nonverbal_tags)
+    return len(text) <= caps.max_chars and abs(post_speed - 1.0) < 1e-3
+
+
+def render_batch(s: Services, preps: list[Prep], ctx: JobContext) -> list[dict[str, Any]]:
+    """One engine call for several single-chunk lines, then per-line ingest/QA; failures fall back to retries."""
+    engine_id = preps[0].engine_id
+    manifest = s.registry.manifest(engine_id)
+    caps = manifest.capabilities
+    model = preps[0].model
+    client = s.gpu.ensure(engine_id, model)
+    reqs = []
+    meta = []
+    for p in preps:
+        _set_rendering(p)
+        d = dmod.normalize(p.line.get("delivery"), p.voice.get("default_delivery"))
+        engine_text, dropped = map_tags(p.line["text"], caps.nonverbal_tags)
+        warnings = [f"tag [{t}] not supported by {manifest.name}; dropped" for t in dropped] + dmod.delivery_warnings(d, caps)
+        take_id = new_id()
+        raw = p.take_dir / ".raw" / f"{take_id}_b.wav"
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        reqs.append(SynthRequest(text=engine_text, voice=p.ref, delivery=d, seed=p.base_seed, model=model,
+                                 params=p.params, out_path=str(raw)))
+        meta.append({"take_id": take_id, "raw": raw, "warnings": warnings, "delivery": d})
+    ctx.check_cancelled()
+    t0 = time.time()
+    results = client.synthesize_batch(reqs)
+    elapsed = time.time() - t0
+    total_audio = sum(r.duration_ms for r in results) / 1000
+    outs = []
+    for p, m, r in zip(preps, meta, results, strict=True):
+        path = p.take_dir / f"{m['take_id']}.wav"
+        ingested = p.take_dir / ".raw" / f"{m['take_id']}_48k.wav"
+        aio.ingest(m["raw"], ingested)
+        _move_mock_sidecar(m["raw"], ingested)
+        x, _ = aio.read(ingested)
+        x, _, _ = aio.trim_silence(x, aio.SR, 40)
+        x = aio.fade(x, aio.SR, 5, 5)
+        x, gain = level_to(x, aio.SR, -20.0, 6.0)
+        aio.write(path, x)
+        side = Path(str(ingested) + ".mock.json")
+        if side.exists():
+            side.replace(Path(str(path) + ".mock.json"))
+        m["raw"].unlink(missing_ok=True)
+        ingested.unlink(missing_ok=True)
+        warnings = m["warnings"] + [w for w in r.warnings if w not in m["warnings"]]
+        dur_ms = int(len(x) * 1000 / aio.SR)
+        res = {"duration_ms": dur_ms, "warnings": warnings, "model": model, "engine_version": manifest.version,
+               "delivery": m["delivery"].model_dump(), "post_speed": 1.0, "elapsed_s": elapsed,
+               "rtf": elapsed / max(0.001, total_audio), "audio": x, "gain_db": gain, "batched": len(preps)}
+        qa, words = run_qa(s, engine_id, p.line["text"], x, path, 1.0)
+        best = {"take_id": m["take_id"], "path": path, "seed": p.base_seed, "res": res, "qa": qa, "words": words,
+                "attempts": [{"seed": p.base_seed, "passed": qa.passed, "reasons": qa.reasons, "batched": len(preps)}]}
+        if qa.passed or _max_retries() == 0:
+            outs.append(save_take(s, p, best))
+        else:
+            outs.append(render_single(s, p, ctx, first=best))
+    return outs
+
+
+@handler("synthesize")
+def synthesize_line(ctx: JobContext) -> dict[str, Any]:
+    s: Services = ctx.services
+    prep = prepare(s, ctx.payload["line_id"], ctx.payload)
+    if isinstance(prep, dict):
+        return prep
+    if not _batchable(s, prep):
+        _set_rendering(prep)
+        return render_single(s, prep, ctx)
+    # Claim more queued lines for the same engine and render them in one GPU call.
+    batch_size = s.registry.manifest(prep.engine_id).capabilities.batch_size
+    extra_jobs = queue.claim_batch("synthesize", prep.engine_id, exclude_id=ctx.id, limit=batch_size - 1)
+    preps: list[Prep] = [prep]
+    owners: list[dict[str, Any] | None] = [None]
+    for job in extra_jobs:
+        try:
+            p2 = prepare(s, job["payload"]["line_id"], job.get("payload") or {})
+        except PodsmithError as e:
+            queue.fail(job["id"], e.message, e.code)
+            mark_line_error(job["payload"]["line_id"], e.message)
+            continue
+        if isinstance(p2, dict):
+            queue.finish(job["id"], p2)
+            continue
+        if p2.engine_id != prep.engine_id or p2.model != prep.model or not _batchable(s, p2):
+            queue.retry(job["id"])  # put back; it will be processed on its own
+            continue
+        preps.append(p2)
+        owners.append(job)
+    try:
+        results = render_batch(s, preps, ctx)
+    except Exception:
+        for job in owners[1:]:
+            if job is not None:
+                queue.retry(job["id"])
+        raise
+    for job, res in zip(owners[1:], results[1:], strict=True):
+        if job is not None and not queue.is_cancelled(job["id"]):
+            queue.finish(job["id"], res)
+    return {**results[0], "batched_with": len(preps) - 1}
 
 
 def _record_rtf(s: Services, engine_id: str, model: str, rtf: float) -> None:
