@@ -50,6 +50,7 @@ class ChunkSpec:
     negative: str = NEGATIVE
     lora_strength: float = 0.5
     image_strength: float = 0.7
+    text_only: bool = False  # ignore the start image: pure text-to-video (the template's "Switch to Text to Video")
 
 
 def build(spec: ChunkSpec) -> dict[str, Any]:
@@ -84,7 +85,7 @@ def build(spec: ChunkSpec) -> dict[str, Any]:
         # stage 1: half resolution
         "empty": n("EmptyLTXVLatentVideo", width=spec.width // 2, height=spec.height // 2, length=spec.frames, batch_size=1),
         "i2v1": n("LTXVImgToVideoInplace", vae=["ckpt", 2], image=["pre", 0], latent=["empty", 0],
-                  strength=spec.image_strength, bypass=False),
+                  strength=spec.image_strength, bypass=spec.text_only),
         "av1": n("LTXVConcatAVLatent", video_latent=["i2v1", 0], audio_latent=["amask", 0]),
         "g1": n("CFGGuider", model=["lora", 0], positive=["cond", 0], negative=["cond", 1], cfg=1.0),
         "n1": n("RandomNoise", noise_seed=spec.seed),
@@ -94,7 +95,8 @@ def build(spec: ChunkSpec) -> dict[str, Any]:
         "sep1": n("LTXVSeparateAVLatent", av_latent=["s1", 0]),
         # stage 2: x2 latent upscale + refine
         "up": n("LTXVLatentUpsampler", samples=["sep1", 0], upscale_model=["ups", 0], vae=["ckpt", 2]),
-        "i2v2": n("LTXVImgToVideoInplace", vae=["ckpt", 2], image=["pre", 0], latent=["up", 0], strength=1.0, bypass=False),
+        "i2v2": n("LTXVImgToVideoInplace", vae=["ckpt", 2], image=["pre", 0], latent=["up", 0], strength=1.0,
+                  bypass=spec.text_only),
         "av2": n("LTXVConcatAVLatent", video_latent=["i2v2", 0], audio_latent=["sep1", 1]),
         "crop": n("LTXVCropGuides", positive=["cond", 0], negative=["cond", 1], latent=["sep1", 0]),
         "g2": n("CFGGuider", model=["lora", 0], positive=["crop", 0], negative=["crop", 1], cfg=1.0),

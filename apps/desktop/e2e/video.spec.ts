@@ -31,5 +31,19 @@ test('video tab and ejecting idle speech engines', async () => {
   await expect(page.getByRole('button', { name: 'Add portrait for MIA' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add portrait for JACK' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Render video' })).toBeDisabled()
+
+  // background-video mode: prompt-made footage with independent overlay toggles
+  await page.getByRole('button', { name: /Background video/ }).click()
+  await expect(page.getByText('What should the footage show?')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add portrait for MIA' })).toBeHidden()
+  const names = page.getByLabel('Speaker names')
+  await expect(names).toBeChecked()
+  await names.uncheck()
+  await expect(names).not.toBeChecked()
+  const projects = await apiCall<{ id: string; name: string }[]>(page, 'GET', '/projects')
+  const pid = projects.find((p) => p.name === 'Video Test')!.id
+  await expect
+    .poll(async () => (await apiCall<{ settings: { mode: string }; bg: { speakers: boolean; subtitles: boolean } }>(page, 'GET', `/projects/${pid}/video`)))
+    .toMatchObject({ settings: { mode: 'background' }, bg: { speakers: false, subtitles: true } })
   await app.close()
 })

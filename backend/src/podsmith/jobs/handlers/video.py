@@ -12,7 +12,7 @@ from ...util.ids import new_id
 from ...util.paths import safe_filename
 from ...video import render
 from ..scheduler import JobContext, handler
-from .export import clear_dir, clip_range, job_stamp
+from .export import caption_words, clear_dir, clip_range, job_stamp
 
 
 @handler("video_render")
@@ -29,17 +29,22 @@ def video_render(ctx: JobContext) -> dict[str, Any]:
     master = out_dir / ".master.wav"
     mix_project(pid, s.cfg.data_dir, master, None, progress=lambda f, m: ctx.progress(0.02 * f, f"Mixing: {m}"),
                 range_ms=range_ms, check=ctx.check_cancelled)
-    out = out_dir / f"{base}.video.mp4"
+    background = vs["mode"] == "background"
+    out = out_dir / f"{base}.{'background' if background else 'video'}.mp4"
     # ComfyUI and Podsmith's speech engines share the GPU: stop ours and keep TTS jobs waiting until we're done
     try:
         with s.gpu.exclusive():
             s.gpu.eject()
-            res = render.render(pid, master, out, vs, render.RenderContext(
-                s.cfg.data_dir, lambda f, m: ctx.progress(0.02 + 0.97 * f, m), ctx.check_cancelled), range_ms)
+            rc = render.RenderContext(s.cfg.data_dir, lambda f, m: ctx.progress(0.02 + 0.97 * f, m), ctx.check_cancelled)
+            if background:
+                res = render.render_background(pid, master, out, vs, rc, caption_words(pid, range_ms), p["name"])
+            else:
+                res = render.render(pid, master, out, vs, rc, range_ms)
     finally:
         master.unlink(missing_ok=True)
     w, h, _ = render.SIZES[vs["size"]]
-    outputs = [{"kind": "video", "label": f"Talking video {w}×{h}", "path": str(out), "url": files.url_for(out),
+    label = "Background video" if background else f"Talking video {w}×{h}"
+    outputs = [{"kind": "video", "label": label, "path": str(out), "url": files.url_for(out),
                 "filename": out.name}]
     with database.transaction() as conn:
         conn.execute("INSERT INTO exports(id, project_id, preset_json, outputs_json, created_at) VALUES (?,?,?,?,?)",

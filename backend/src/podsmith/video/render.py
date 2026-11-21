@@ -37,8 +37,10 @@ SIZES: dict[str, tuple[int, int, str]] = {
     "512x960": (512, 960, "Vertical, faster (512×960)"),
     "768x768": (768, 768, "Square (768×768)"),
 }
-DEFAULTS: dict[str, Any] = {"size": "1280x704", "max_chunk_s": 9.0, "min_shot_s": 2.0, "continuity": "speaker",
-                            "scene": "", "speakers": {}}
+BG_DEFAULTS: dict[str, Any] = {"prompt": "", "image": None, "loop_s": 20.0, "subtitles": True, "speakers": True,
+                               "waveform": True, "title": True}
+DEFAULTS: dict[str, Any] = {"mode": "talking", "size": "1280x704", "max_chunk_s": 9.0, "min_shot_s": 2.0,
+                            "continuity": "speaker", "scene": "", "speakers": {}, "bg": BG_DEFAULTS}
 # Measured on an RTX 4080 SUPER (16 GB), 1280x704, warm models: seconds of compute per second of video.
 DEFAULT_SEC_PER_S = 11.0
 IMAGE_LONG_SIDE = 1536  # the template resizes the start image so its longer side is 1536 before LTXVPreprocess
@@ -47,8 +49,11 @@ IMAGE_LONG_SIDE = 1536  # the template resizes the start image so its longer sid
 def video_settings(p: dict[str, Any]) -> dict[str, Any]:
     vs = {**DEFAULTS, **(p["settings"].get("video") or {})}
     vs["speakers"] = dict(vs.get("speakers") or {})
+    vs["bg"] = {**BG_DEFAULTS, **(vs.get("bg") or {})}
     if vs["size"] not in SIZES:
         vs["size"] = DEFAULTS["size"]
+    if vs["mode"] not in ("talking", "background"):
+        vs["mode"] = "talking"
     return vs
 
 
@@ -137,16 +142,19 @@ def work_key(master_hash: str, plan: Plan, vs: dict[str, Any], prompts: dict[str
     return hashlib.sha1(blob.encode()).hexdigest()[:12]
 
 
-def concat(clips: list[Path], master: Path, out: Path, work: Path, frames: int) -> Path:
+def concat(clips: list[Path], master: Path | None, out: Path, work: Path, frames: int) -> Path:
     """Join the clips without re-encoding and lay the mix underneath, padded/trimmed to exactly the picture's length
     (``-shortest`` cuts whole frames off the end when the mix is a fraction of a frame shorter)."""
     lst = work / "concat.txt"
     lst.write_text("".join(f"file '{c.name}'\n" for c in clips), encoding="utf-8")
     tmp = out.with_name(f".tmp-{out.name}")
     length = f"{frames / FPS:.6f}"
-    ffmpeg.run(["-f", "concat", "-safe", "0", "-i", lst.name, "-i", str(master), "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy", "-af", f"apad=whole_dur={length},atrim=0:{length}", "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart", str(tmp)], cwd=work)
+    if master is None:  # picture only
+        ffmpeg.run(["-f", "concat", "-safe", "0", "-i", lst.name, "-c:v", "copy", "-an", str(tmp)], cwd=work)
+    else:
+        ffmpeg.run(["-f", "concat", "-safe", "0", "-i", lst.name, "-i", str(master), "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "copy", "-af", f"apad=whole_dur={length},atrim=0:{length}", "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", str(tmp)], cwd=work)
     tmp.replace(out)
     return out
 
@@ -161,8 +169,82 @@ class RenderContext:
     check: Callable[[], None]
 
 
+@dataclass
+class ChunkRun:
+    """What a chunk needs: where its start image comes from (None = text only), its prompt, audio and label."""
+
+    source: Callable[[planner.Chunk, dict[str, int]], Path | None]
+    prompt: Callable[[planner.Chunk], str]
+    audio: Callable[[planner.Chunk, Path], Path]
+    label: Callable[[planner.Chunk], str]
+
+
+def _fresh_work(rc: RenderContext, pid: str, cache: str, key: str) -> Path:
+    root = projects.project_dir(rc.data_dir, pid, "video", cache)
+    for old in root.iterdir():  # one cache per project and mode: a new plan replaces the old one
+        if old.is_dir() and old.name != key:
+            shutil.rmtree(old, ignore_errors=True)
+    return projects.project_dir(rc.data_dir, pid, "video", cache, key)
+
+
+def generate_chunks(c: ComfyClient, chunks: list[planner.Chunk], work: Path, key: str, size: tuple[int, int],
+                    run: ChunkRun, rc: RenderContext, progress_span: float = 0.98) -> dict[str, Any]:
+    """Generate (or reuse from ``work``) every chunk in order; each saves ``chunk_N.mp4`` and its hand-off frame."""
+    width, height = size
+    (work / "plan.json").write_text(json.dumps([ch.to_dict() for ch in chunks], indent=1), encoding="utf-8")
+    last_of: dict[str, int] = {}
+    done_before, rendered_s = 0, 0.0
+    timings: list[float] = []
+    total = len(chunks)
+    blank = work / ".blank.png"
+    for ch in chunks:
+        rc.check()
+        mp4, hand = work / f"chunk_{ch.index:05d}.mp4", work / f"chunk_{ch.index:05d}.png"
+        if mp4.exists() and hand.exists():
+            done_before += 1
+            last_of[ch.speaker_id] = ch.index
+            continue
+        eta = ""
+        if timings:
+            rate = sum(timings) / max(1e-6, rendered_s)
+            eta = f" · about {_fmt_eta(rate * sum((x.frames - 1) / FPS for x in chunks[ch.index:]))} left"
+        rc.progress(progress_span * ch.index / total, f"Video chunk {ch.index + 1} of {total}{run.label(ch)}{eta}")
+        t0 = time.time()
+        src = run.source(ch, last_of)
+        text_only = src is None
+        if src is None:  # text-to-video: the graph still loads an image, which the bypass ignores
+            ffmpeg.run(["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}", "-frames:v", "1", str(blank)])
+            src = blank
+        start_png = prepare_image(src, work / ".start.png", width, height)
+        audio = run.audio(ch, work / ".audio.wav")
+        spec = ltx.ChunkSpec(
+            image=c.upload(start_png, "podsmith_video_start.png"), audio=c.upload(audio, "podsmith_video_audio.wav"),
+            prompt=run.prompt(ch), width=width, height=height, frames=ch.frames, keep=ch.keep, fps=FPS,
+            seed=int(hashlib.sha1(f"{key}:{ch.index}".encode()).hexdigest()[:8], 16),
+            prefix=f"podsmith/{key}/c{ch.index:05d}", text_only=text_only)
+        hist = c.wait(c.queue(ltx.build(spec)), check=rc.check)
+        vids, lasts = outputs_of(hist, "save", "gifs"), outputs_of(hist, "savelast", "images")
+        if not vids or not lasts:
+            raise PodsmithError("COMFY_FAILED", "ComfyUI finished but returned no video for this chunk", 502)
+        got = (vids[0].get("metadata") or {}).get("frame_count")
+        if got is not None and int(got) != ch.keep:
+            raise PodsmithError("COMFY_FAILED", f"Chunk {ch.index + 1} has {got} frames, expected {ch.keep}", 502)
+        c.download(lasts[0], hand.with_name(hand.name + ".tmp")).replace(hand)
+        c.download(vids[0], mp4.with_name(mp4.name + ".tmp")).replace(mp4)
+        last_of[ch.speaker_id] = ch.index
+        timings.append(time.time() - t0)
+        rendered_s += (ch.frames - 1) / FPS
+    for tmp in (work / ".start.png", work / ".audio.wav", blank):
+        tmp.unlink(missing_ok=True)
+    if timings and rendered_s > 0:  # remember the measured speed for the next estimate
+        vset = settings.get_setting("video", {})
+        settings.put_settings({"video": {**vset, "sec_per_s": round(sum(timings) / rendered_s, 2)}})
+    return {"chunks": total, "rendered": len(timings), "reused": done_before}
+
+
 def render(pid: str, master: Path, out: Path, vs: dict[str, Any], rc: RenderContext,
            range_ms: tuple[int, int] | None = None, client: ComfyClient | None = None) -> dict[str, Any]:
+    """Talking heads: a lip-synced shot of whoever is speaking, over the episode mix."""
     width, height, _ = SIZES[vs["size"]]
     duration_ms = int(round(ffmpeg.duration_s(master) * 1000))
     plan = make_plan(pid, vs, range_ms, duration_ms)
@@ -172,74 +254,123 @@ def render(pid: str, master: Path, out: Path, vs: dict[str, Any], rc: RenderCont
     prompts = {sid: speaker_prompt(speakers[sid], vs) for sid in {c.speaker_id for c in plan.chunks}}
     portraits = {sid: file_hash(p) for sid in prompts if (p := portrait_of(vs, sid))}
     key = work_key(file_hash(master), plan, vs, prompts, portraits)
-    root = projects.project_dir(rc.data_dir, pid, "video", "work")
-    for old in root.iterdir():  # one cache per project: a new plan replaces the old one
-        if old.is_dir() and old.name != key:
-            shutil.rmtree(old, ignore_errors=True)
-    work = projects.project_dir(rc.data_dir, pid, "video", "work", key)
-    (work / "plan.json").write_text(json.dumps([c.to_dict() for c in plan.chunks], indent=1), encoding="utf-8")
+    work = _fresh_work(rc, pid, "work", key)
 
+    def source(ch: planner.Chunk, last_of: dict[str, int]) -> Path | None:
+        if ch.start_from == "previous":
+            return work / f"chunk_{ch.index - 1:05d}.png"
+        if ch.start_from == "speaker" and ch.speaker_id in last_of:
+            return work / f"chunk_{last_of[ch.speaker_id]:05d}.png"
+        return portrait_of(vs, ch.speaker_id)
+
+    run = ChunkRun(source=source, prompt=lambda ch: prompts[ch.speaker_id],
+                   audio=lambda ch, dst: slice_audio(master, dst, ch.start_frame / FPS, (ch.frames - 1) / FPS),
+                   label=lambda ch: f" ({speakers[ch.speaker_id]['name']})")
     c = client or ComfyClient(comfy_url())
     c.system_stats()  # fail fast with a clear message if ComfyUI isn't running
-    last_of_speaker: dict[str, int] = {}
-    done_before = 0
-    timings: list[float] = []
-    rendered_s = 0.0  # seconds of video generated in this run (for the time-left estimate)
-    total = len(plan.chunks)
     try:
-        for ch in plan.chunks:
-            rc.check()
-            mp4, hand = work / f"chunk_{ch.index:05d}.mp4", work / f"chunk_{ch.index:05d}.png"
-            if mp4.exists() and hand.exists():
-                done_before += 1
-                last_of_speaker[ch.speaker_id] = ch.index
-                continue
-            if ch.start_from == "previous":
-                src = work / f"chunk_{ch.index - 1:05d}.png"
-            elif ch.start_from == "speaker" and ch.speaker_id in last_of_speaker:
-                src = work / f"chunk_{last_of_speaker[ch.speaker_id]:05d}.png"
-            else:
-                src = portrait_of(vs, ch.speaker_id)  # type: ignore[assignment]
-            eta = ""
-            if timings:
-                rate = sum(timings) / max(1e-6, rendered_s)
-                left = rate * sum((x.frames - 1) / FPS for x in plan.chunks[ch.index:])
-                eta = f" · about {_fmt_eta(left)} left"
-            rc.progress(ch.index / total, f"Video chunk {ch.index + 1} of {total} ({speakers[ch.speaker_id]['name']}){eta}")
-            t0 = time.time()
-            start_png = prepare_image(src, work / ".start.png", width, height)
-            audio = slice_audio(master, work / ".audio.wav", ch.start_frame / FPS, (ch.frames - 1) / FPS)
-            spec = ltx.ChunkSpec(
-                image=c.upload(start_png, "podsmith_video_start.png"),
-                audio=c.upload(audio, "podsmith_video_audio.wav"),
-                prompt=prompts[ch.speaker_id], width=width, height=height, frames=ch.frames, keep=ch.keep, fps=FPS,
-                seed=int(hashlib.sha1(f"{key}:{ch.index}".encode()).hexdigest()[:8], 16),
-                prefix=f"podsmith/{key}/c{ch.index:05d}")
-            hist = c.wait(c.queue(ltx.build(spec)), check=rc.check)
-            vids, lasts = outputs_of(hist, "save", "gifs"), outputs_of(hist, "savelast", "images")
-            if not vids or not lasts:
-                raise PodsmithError("COMFY_FAILED", "ComfyUI finished but returned no video for this chunk", 502)
-            got = (vids[0].get("metadata") or {}).get("frame_count")
-            if got is not None and int(got) != ch.keep:
-                raise PodsmithError("COMFY_FAILED", f"Chunk {ch.index + 1} has {got} frames, expected {ch.keep}", 502)
-            c.download(lasts[0], hand.with_name(hand.name + ".tmp")).replace(hand)
-            c.download(vids[0], mp4.with_name(mp4.name + ".tmp")).replace(mp4)
-            last_of_speaker[ch.speaker_id] = ch.index
-            timings.append(time.time() - t0)
-            rendered_s += (ch.frames - 1) / FPS
+        res = generate_chunks(c, plan.chunks, work, key, (width, height), run, rc)
         rc.progress(0.98, "Joining the clips and adding the episode audio…")
         concat([work / f"chunk_{ch.index:05d}.mp4" for ch in plan.chunks], master, out, work,
                planner.total_frames(plan.chunks))
     finally:
         c.free()
-        for tmp in (work / ".start.png", work / ".audio.wav"):
-            tmp.unlink(missing_ok=True)
         if client is None:
             c.close()
-    if timings and rendered_s > 0:  # remember the measured speed for the next estimate
-        vset = settings.get_setting("video", {})
-        settings.put_settings({"video": {**vset, "sec_per_s": round(sum(timings) / rendered_s, 2)}})
-    return {"chunks": total, "rendered": len(timings), "reused": done_before, **plan.summary(sec_per_s())}
+    return {**res, **plan.summary(sec_per_s())}
+
+
+# ---- background video (advanced audiogram) ------------------------------------------------------
+
+LOOP_XFADE_S = 1.0
+DEFAULT_BG_PROMPT = ("Slow, calm cinematic footage of a cosy podcast studio at night: warm lamps, bookshelves, a studio "
+                     "microphone on a desk, soft bokeh lights, gentle camera drift, no people, no text.")
+
+
+def background_plan(vs: dict[str, Any], duration_ms: int) -> list[planner.Chunk]:
+    """One continuous text-to-video shot: the whole episode, or a clip (plus the crossfade) that loops."""
+    loop_s = float(vs["bg"]["loop_s"])
+    length = duration_ms if loop_s <= 0 else min(duration_ms, int((loop_s + LOOP_XFADE_S) * 1000))
+    return planner.plan_chunks([planner.Shot("bg", 0, length)], FPS, float(vs["max_chunk_s"]), "portrait")
+
+
+def background_image(vs: dict[str, Any]) -> Path | None:
+    path = vs["bg"].get("image")
+    return Path(path) if path and Path(path).exists() else None
+
+
+def background_prompt(vs: dict[str, Any]) -> str:
+    return (vs["bg"].get("prompt") or "").strip() or DEFAULT_BG_PROMPT
+
+
+def background_summary(vs: dict[str, Any], duration_ms: int) -> dict[str, Any]:
+    chunks = background_plan(vs, duration_ms)
+    gen_s = sum(ch.frames - 1 for ch in chunks) / FPS
+    return {"shots": 1, "chunks": len(chunks), "video_s": round(duration_ms / 1000, 2), "duration_ms": duration_ms,
+            "footage_s": round(planner.total_frames(chunks) / FPS, 2), "estimated_s": round(gen_s * sec_per_s()),
+            "missing_portraits": []}
+
+
+def make_loop(src: Path, dst: Path, work: Path) -> Path:
+    """Blend the clip's tail into its head so it loops without a jump (the result is ``LOOP_XFADE_S`` shorter)."""
+    dur = ffmpeg.duration_s(src)
+    if dur < 3 * LOOP_XFADE_S:
+        shutil.copy2(src, dst)
+        return dst
+    x = LOOP_XFADE_S
+    ffmpeg.run(["-i", str(src), "-filter_complex",
+                f"[0:v]split[a][b];[a]trim=start={x},setpts=PTS-STARTPTS[main];[b]trim=0:{x},setpts=PTS-STARTPTS[head];"
+                f"[main][head]xfade=transition=fade:duration={x}:offset={dur - 2 * x:.4f},format=yuv420p[v]",
+                "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-an", str(dst)], cwd=work)
+    return dst
+
+
+def render_background(pid: str, master: Path, out: Path, vs: dict[str, Any], rc: RenderContext, words: list[Any],
+                      title: str, client: ComfyClient | None = None) -> dict[str, Any]:
+    """Advanced audiogram: LTX text-to-video footage behind optional captions, speaker names, waveform and title."""
+    from ..audio.audiogram import render_audiogram
+
+    width, height, _ = SIZES[vs["size"]]
+    bg = vs["bg"]
+    duration_ms = int(round(ffmpeg.duration_s(master) * 1000))
+    chunks = background_plan(vs, duration_ms)
+    prompt = background_prompt(vs)
+    image = background_image(vs)
+    blob = json.dumps({"v": 1, "mode": "bg", "graph": [ltx.CHECKPOINT, ltx.STAGE1_SIGMAS, ltx.STAGE2_SIGMAS],
+                       "size": vs["size"], "chunks": [c.to_dict() for c in chunks], "prompt": prompt,
+                       "image": file_hash(image) if image else None}, sort_keys=True)
+    key = hashlib.sha1(blob.encode()).hexdigest()[:12]
+    work = _fresh_work(rc, pid, "work-bg", key)
+
+    def silence(ch: planner.Chunk, dst: Path) -> Path:
+        ffmpeg.run(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{(ch.frames - 1) / FPS:.4f}", str(dst)])
+        return dst
+
+    def source(ch: planner.Chunk, _last: dict[str, int]) -> Path | None:
+        return work / f"chunk_{ch.index - 1:05d}.png" if ch.index else image
+
+    run = ChunkRun(source=source, prompt=lambda ch: prompt, audio=silence, label=lambda ch: " (background)")
+    c = client or ComfyClient(comfy_url())
+    c.system_stats()
+    try:
+        res = generate_chunks(c, chunks, work, key, (width, height), run, rc, progress_span=0.9)
+    finally:
+        c.free()
+        if client is None:
+            c.close()
+    rc.progress(0.9, "Joining the background clips…")
+    footage = work / "footage.mp4"
+    concat([work / f"chunk_{ch.index:05d}.mp4" for ch in chunks], None, footage, work, planner.total_frames(chunks))
+    # loop only a deliberately short clip; whole-episode footage can be up to half a frame short from rounding
+    looping = float(bg["loop_s"]) > 0 and planner.total_frames(chunks) < round(duration_ms * FPS / 1000)
+    if looping:
+        footage = make_loop(footage, work / "footage-loop.mp4", work)
+    rc.progress(0.93, "Adding captions and the episode audio…")
+    aspect = "16x9" if width > height else "9x16" if height > width else "1x1"
+    render_audiogram(master, out, words, title=title, aspect=aspect, accent=bg.get("accent") or "#f5a524",
+                     background_video=footage, loop_video=looping, captions=bool(bg["subtitles"]),
+                     speakers=bool(bg["speakers"]), waveform=bool(bg["waveform"]), show_title=bool(bg["title"]))
+    return {**res, **background_summary(vs, duration_ms), "looping": looping}
 
 
 def sec_per_s() -> float:

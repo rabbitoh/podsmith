@@ -245,3 +245,68 @@ def test_idle_watch_ejects_after_the_timeout(monkeypatch: pytest.MonkeyPatch) ->
     time.sleep(0.15)
     mgr2.stop_idle_watch()
     assert len(mgr2.registry.workers) == 2  # type: ignore[attr-defined]
+
+
+# ---- background video (advanced audiogram) ------------------------------------------------------------------------
+
+
+def test_overlay_toggles_are_independent() -> None:
+    from podsmith.audio.audiogram import build_ass
+    from podsmith.audio.captions import TimedWord
+
+    words = [TimedWord("hello", 0, 400, "MIA"), TimedWord("there", 400, 900, "MIA")]
+
+    def events(**kw: bool) -> list[str]:
+        ass = build_ass(words, 1920, 1080, "My Show", "#f5a524", 2000, **kw)
+        return [ln.split(",")[3] for ln in ass.splitlines() if ln.startswith("Dialogue:")]
+
+    assert sorted(events()) == ["Cap", "Speaker", "Title"]
+    assert events(captions=False) == ["Title", "Speaker"]  # the name still shows who's talking
+    assert events(captions=False, speakers=False, show_title=False) == []
+    assert events(speakers=False, show_title=False) == ["Cap"]
+
+
+def test_background_video_loops_generated_footage_under_the_episode(api: Api, tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    pid, _ = _make_project(api)
+    script = "\n".join([
+        "MIA: Welcome back to the show, today we are talking about flat whites and where they came from.",
+        "JACK: I reckon it was Wellington, and I will die on that hill, mate, no matter what anyone says.",
+    ])
+    api.post(f"/projects/{pid}/import-script/json", {"content": script, "commit": True})
+    api.post(f"/projects/{pid}/render", {})
+    api.wait_idle(pid)
+    view = api.put(f"/projects/{pid}/video", {"mode": "background", "size": "1280x704", "max_chunk_s": 2.5,
+                                              "bg": {"prompt": "rain on a window", "loop_s": 3, "waveform": False}})
+    assert view["settings"]["mode"] == "background" and view["bg"]["loop_s"] == 3 and view["bg"]["waveform"] is False
+    assert view["plan"]["footage_s"] < view["plan"]["video_s"]  # a short clip that loops
+
+    fake = FakeComfy(tmp_path)
+    monkeypatch.setattr(render, "ComfyClient", lambda url: ComfyClient(url, transport=httpx.MockTransport(fake)))
+    done = api.wait_job(api.post(f"/projects/{pid}/video/render", {})["job_id"], timeout=240)  # no portraits needed
+    assert done["status"] == "done", done
+    res = done["result"]
+    assert res["looping"] is True and res["outputs"][0]["label"] == "Background video"
+    bypass = [g["i2v1"]["inputs"]["bypass"] for g in fake.prompts]
+    assert bypass[0] is True and not any(bypass[1:])  # text-to-video, then each chunk continues the last
+    assert all(g["pos"]["inputs"]["text"] == "rain on a window" for g in fake.prompts)
+    info = ffmpeg.probe(Path(res["outputs"][0]["path"]))
+    v = next(s for s in info["streams"] if s["codec_type"] == "video")
+    a = next(s for s in info["streams"] if s["codec_type"] == "audio")
+    episode_s = api.get(f"/projects/{pid}/timeline")["duration_ms"] / 1000
+    assert (v["width"], v["height"]) == (1920, 1080)
+    # the whole mix (which runs a little past the last line) with the picture exactly as long
+    assert float(a["duration"]) >= episode_s - 0.05 and abs(float(v["duration"]) - float(a["duration"])) < 0.1
+
+    # whole episode instead of a loop, starting from an image: every chunk continues from a picture
+    api.raw("POST", f"/projects/{pid}/video/background-image",
+            files=[("file", ("bg.png", _png(tmp_path / "bg.png", "navy"), "image/png"))])
+    n = len(fake.prompts)
+    api.put(f"/projects/{pid}/video", {"bg": {"loop_s": 0}})
+    done = api.wait_job(api.post(f"/projects/{pid}/video/render", {})["job_id"], timeout=240)
+    assert done["status"] == "done" and done["result"]["looping"] is False
+    assert not any(g["i2v1"]["inputs"]["bypass"] for g in fake.prompts[n:])
+    frames = sum(g["keep"]["inputs"]["length"] for g in fake.prompts[n:])
+    out2 = ffmpeg.probe(Path(done["result"]["outputs"][0]["path"]))
+    mix_s = float(next(s for s in out2["streams"] if s["codec_type"] == "audio")["duration"])
+    assert abs(frames / 24 - mix_s) < 0.1  # footage generated for the full length, no loop

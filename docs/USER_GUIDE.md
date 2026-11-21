@@ -188,6 +188,20 @@ finishes. Finished chunks are kept: **Stop** and render again later, or restart 
 where it left off. Changing the mix, portraits, prompts or settings starts the chunks again. Videos are saved in the
 project's `exports` folder and listed under **Previous videos**.
 
+### Background video
+
+Choose **Background video** under **Style** for an audiogram with moving pictures: LTX-2.3 makes footage from your
+prompt (no portraits, no lip-sync) and Podsmith lays the episode audio and overlays on top.
+
+- **What should the footage show?** Describe the scene and camera movement. Add an optional **start image** to begin
+  the footage from your own picture.
+- **Footage:** loop a 10–60 s clip (quick to make; the end crossfades into the start so the loop doesn't jump), or
+  generate footage for the whole episode (never repeats, takes as long as talking heads).
+- **Overlays**, each on or off: **Subtitles** (word-by-word highlight), **Speaker names**, **Waveform** and
+  **Episode title**. Changing overlays re-uses the footage already made.
+
+The video size sets the shape: landscape gives a 1920×1080 video, vertical 1080×1920 and square 1080×1080.
+
 ## Settings
 
 - **Engines:** install, remove and self-test engines; see each one's status, measured speed and GPU memory, licence

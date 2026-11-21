@@ -39,6 +39,8 @@ First release.
 - Project backup and restore (`.podsmith`); deleted items purged after 30 days.
 - Talking-head episode video through ComfyUI and LTX-2.3: a portrait per speaker, cuts to whoever is talking,
   lip-synced chunks that continue from the previous chunk's last frame, resumable, with the episode mix underneath.
+- Background video: an audiogram over LTX-2.3 footage made from a prompt (optionally from a start image), looped with
+  a crossfade or generated for the whole episode, with subtitles, speaker names, waveform and title each toggleable.
 - Eject speech models from the status bar or Settings to free GPU memory, and automatically after an idle timeout.
 
 ### Performance and robustness
