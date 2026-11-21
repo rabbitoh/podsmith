@@ -70,3 +70,10 @@ def test_dialogue_with_fixture_voice(tmp_path: Path) -> None:
     assert info.samplerate == 24000 and info.frames > 0
     a.unload(None)
     assert a.loaded_models() == []
+
+
+def test_codec_swap_footprint_counts_parameters() -> None:
+    import torch
+
+    codec = torch.nn.Linear(1024, 1024).to(torch.bfloat16)  # 1M params x 2 bytes + bias
+    assert adapter.codec_swap_mb(codec) == int((1024 * 1024 + 1024) * 2 / 2**20)

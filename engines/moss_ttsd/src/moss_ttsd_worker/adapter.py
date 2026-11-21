@@ -64,7 +64,7 @@ MANIFEST = EngineManifest(
     "turn-taking, cloning each speaker from a 3–10 s reference. Experimental: ~24 GB download, 8-bit on the GPU, "
     "renders at roughly 3× real time.",
     default_model=MODEL_ID,
-    models=[ModelInfo(id=MODEL_ID, hf_repo=MODEL_REPO, size_gb=23.8, role="dialogue", vram_gb_est=10.5)],
+    models=[ModelInfo(id=MODEL_ID, hf_repo=MODEL_REPO, size_gb=23.8, role="dialogue", vram_gb_est=13.0)],
     capabilities=Capabilities(
         clone=False, design=False, instruct=False, emotion_tags=False, nonverbal_tags={}, speed_native=False,
         dialogue_native=True, max_chars=20000, sample_rate=24000, seed_deterministic=False,
@@ -90,6 +90,12 @@ def speaker_text(req: DialogueRequest, order: list[str]) -> str:
 def max_new_tokens(text: str) -> int:
     """Generation budget: ~2.5 words/s, 12.5 tokens/s, 2x headroom (generation stops at end-of-audio)."""
     return int(len(text.split()) / WORDS_PER_SECOND * TOKENS_PER_SECOND * 2) + 200
+
+
+def codec_swap_mb(codec: Any) -> int:
+    """GPU memory the codec takes while it visits the GPU (swap mode). Reported as part of the engine's footprint
+    so the GPU manager makes room for it before loading, instead of the visit spilling past the card."""
+    return int(sum(p.numel() * p.element_size() for p in codec.parameters()) / 2**20)
 
 
 def int8_dir() -> Path:
@@ -162,6 +168,8 @@ class MossTTSDAdapter(EngineAdapter):
         torch.cuda.synchronize()
         torch.cuda.empty_cache()
         vram = int((torch.cuda.memory_reserved() - before) / 2**20)
+        if self.codec_device == "swap":
+            vram += codec_swap_mb(processor.audio_tokenizer)
         return LoadResult(model=model, vram_mb=vram, load_ms=int((time.time() - t0) * 1000))
 
     def unload(self, model: str | None) -> None:
