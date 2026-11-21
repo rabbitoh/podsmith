@@ -21,7 +21,7 @@ def bundle_uv() -> None:
     uv = shutil.which("uv")
     if not uv:
         raise SystemExit("uv not found on PATH")
-    out = subprocess.run([uv, "--version"], capture_output=True, text=True).stdout.strip()
+    out = subprocess.run([uv, "--version"], capture_output=True, text=True, check=False).stdout.strip()
     if UV_VERSION not in out:
         print(f"warning: bundling {out}, expected uv {UV_VERSION}")
     dst = BUILD / "uv"
@@ -75,7 +75,8 @@ def licence_report() -> None:
         meta = lock["packages"].get(f"node_modules/{name}", {})
         lines.append(f"  {name} {meta.get('version', '')} — {meta.get('license', 'see package')}")
     lines.append("")
-    for proj in ["backend", "engines/qwen3", "engines/voxcpm2", "engines/chatterbox", "engines/tools", "engines/moss_ttsd"]:
+    for proj in ["backend", "engines/qwen3", "engines/voxcpm2", "engines/chatterbox", "engines/tools", "engines/moss_ttsd",
+                 "engines/maya1"]:
         site = ROOT / proj / ".venv" / "Lib" / "site-packages"
         if not site.exists():
             continue
@@ -103,6 +104,7 @@ def licence_report() -> None:
               "  VoxCPM2 — Apache-2.0 (OpenBMB)",
               "  Chatterbox / Chatterbox Turbo — MIT (Resemble AI); outputs carry the PerTh watermark",
               "  MOSS-TTSD v1.0 — Apache-2.0 (OpenMOSS) [experimental]",
+              "  Maya1 — Apache-2.0 (Maya Research); SNAC 24 kHz codec — MIT (Hubert Siuzdak)",
               "  faster-whisper large-v3-turbo — MIT; Mel-Band RoFormer vocals (audio-separator); DeepFilterNet3 — MIT/Apache-2.0",
               "", "FFmpeg is used as an external executable (LGPL/GPL build by gyan.dev), installed separately."]
     out = BUILD / "licenses"

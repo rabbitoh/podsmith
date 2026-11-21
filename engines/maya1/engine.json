@@ -1,0 +1,10 @@
+{
+  "id": "maya1",
+  "entry": "maya1-worker",
+  "kind": "tts",
+  "name": "Maya1 (character voices)",
+  "licence": "Apache-2.0",
+  "description": "Maya Research Maya1 (3B): designs expressive and character voices (villains, magical beings, creatures) from a description, with emotion tags like <laugh>, <whisper> and <scream>. Design only; lines are rendered by a cloning engine.",
+  "download_gb": 7,
+  "start_timeout_s": 300
+}
