@@ -1,0 +1,115 @@
+{
+  "sentences": [
+    "G'day everyone, and welcome back to the show.",
+    "We drove up the coast on Friday afternoon, and the traffic was shocking the whole way.",
+    "Did you still manage to get a swim in before the sun went down?"
+  ],
+  "max_wer": 0.2,
+  "engines": {
+    "qwen3": {
+      "lines": [
+        {
+          "text": "G'day everyone, and welcome back to the show.",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "G'day everyone and welcome back to the show.",
+          "seconds": 8.1,
+          "audio_s": 2.52
+        },
+        {
+          "text": "We drove up the coast on Friday afternoon, and the traffic was shocking the whole way.",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "We drove up the coast on Friday afternoon and the traffic was shocking the whole way.",
+          "seconds": 10.53,
+          "audio_s": 4.68
+        },
+        {
+          "text": "Did you still manage to get a swim in before the sun went down?",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "Did you still manage to get a swim in before the sun went down?",
+          "seconds": 7.37,
+          "audio_s": 3.1
+        }
+      ],
+      "load_s": 21.5,
+      "rtf": 2.525,
+      "peak_vram_mb": 12721,
+      "passed": true
+    },
+    "voxcpm2": {
+      "lines": [
+        {
+          "text": "G'day everyone, and welcome back to the show.",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "G'day everyone, and welcome back to the show.",
+          "seconds": 5.1,
+          "audio_s": 2.26
+        },
+        {
+          "text": "We drove up the coast on Friday afternoon, and the traffic was shocking the whole way.",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "We drove up the coast on Friday afternoon and the traffic was shocking the whole way.",
+          "seconds": 6.62,
+          "audio_s": 4.58
+        },
+        {
+          "text": "Did you still manage to get a swim in before the sun went down?",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "Did you still manage to get a swim in before the sun went down?",
+          "seconds": 4.43,
+          "audio_s": 3.14
+        }
+      ],
+      "load_s": 15.9,
+      "rtf": 1.617,
+      "peak_vram_mb": 15166,
+      "passed": true
+    },
+    "chatterbox": {
+      "lines": [
+        {
+          "text": "G'day everyone, and welcome back to the show.",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "G'day everyone, and welcome back to the show.",
+          "seconds": 23.09,
+          "audio_s": 2.78
+        },
+        {
+          "text": "We drove up the coast on Friday afternoon, and the traffic was shocking the whole way.",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "We drove up the coast on Friday afternoon, and the traffic was shocking the whole way.",
+          "seconds": 5.32,
+          "audio_s": 5.3
+        },
+        {
+          "text": "Did you still manage to get a swim in before the sun went down?",
+          "wer": 0.0,
+          "passed": true,
+          "reasons": [],
+          "transcript": "Did you still manage to get a swim in before the sun went down?",
+          "seconds": 4.08,
+          "audio_s": 4.56
+        }
+      ],
+      "load_s": 81.5,
+      "rtf": 2.57,
+      "peak_vram_mb": 15949,
+      "passed": true
+    }
+  }
+}
