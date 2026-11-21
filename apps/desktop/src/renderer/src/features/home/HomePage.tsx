@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage } from '../../api/client'
 import { useProjects, useVoices } from '../../api/hooks'
@@ -29,11 +29,48 @@ export default function HomePage() {
     mutationFn: (id: string) => api.post<Project>(`/projects/${id}/duplicate`),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects'] })
   })
+  const backup = useMutation({
+    mutationFn: (id: string) => api.post<{ path: string; filename: string }>(`/projects/${id}/backup`),
+    onSuccess: (r) => {
+      toast.success('Project backed up', `${r.filename} holds the script, takes, assets and voices.`)
+      void window.podsmith.reveal(r.path)
+    },
+    onError: (e) => toast.error('Backup failed', errorMessage(e))
+  })
+  const restoreInput = useRef<HTMLInputElement>(null)
+  const restore = useMutation({
+    mutationFn: (file: File) => {
+      const fd = new FormData()
+      fd.append('file', file)
+      return api.upload<{ project_id?: string; id?: string; name?: string }>('/projects/restore', fd)
+    },
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ['projects'] })
+      void qc.invalidateQueries({ queryKey: ['voices'] })
+      toast.success('Project restored', r.name ? `“${r.name}” is in your projects.` : undefined)
+    },
+    onError: (e) => toast.error('Restore failed', errorMessage(e))
+  })
   return (
     <div className="flex-1 min-h-0 overflow-auto">
       <div className="max-w-6xl mx-auto px-6 py-6 flex flex-col gap-5">
         <div className="flex items-center gap-3">
           <h1 className="text-lg font-semibold flex-1">Projects</h1>
+          <input
+            ref={restoreInput}
+            type="file"
+            accept=".podsmith"
+            className="hidden"
+            aria-label="Backup file to restore"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) restore.mutate(f)
+              e.target.value = ''
+            }}
+          />
+          <Button variant="ghost" icon={<Icon.Upload size={14} />} loading={restore.isPending} onClick={() => restoreInput.current?.click()}>
+            Restore backup
+          </Button>
           <Button
             icon={<Icon.Sparkle size={14} />}
             onClick={() => {
@@ -92,6 +129,15 @@ export default function HomePage() {
                     }}
                   >
                     <Icon.Copy size={14} />
+                  </IconButton>
+                  <IconButton
+                    label="Back up project (.podsmith)"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      backup.mutate(p.id)
+                    }}
+                  >
+                    <Icon.Download size={14} />
                   </IconButton>
                   <IconButton
                     label="Delete project"

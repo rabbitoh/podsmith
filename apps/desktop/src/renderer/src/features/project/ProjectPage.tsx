@@ -40,6 +40,17 @@ export default function ProjectPage({ id, tab }: { id: string; tab: string }) {
     if (project.data) setName(project.data.name)
   }, [project.data])
   useEffect(() => () => usePlayer.getState().stop(), [])
+  // Ctrl+E opens Export (MASTER_PROMPT §9.3)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault()
+        setActive('export')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const rename = useMutation({
     mutationFn: (n: string) => api.patch(`/projects/${id}`, { name: n }),
