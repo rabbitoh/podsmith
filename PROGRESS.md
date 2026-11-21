@@ -1,15 +1,49 @@
 # Podsmith progress
 
-## Current phase: 12 — Social exports, packaging, first-run wizard, docs
+## Current phase: release 1 complete (all 12 phases). Next, at the user's request: Maya1 design engine, then voice effects
 
 ## Completed phases
 - Phase 0 — Scaffold, toolchain, app shell (2026-11-21)
-- Phase 10 — Long-form hardening (2026-11-21; evidence in the Verification log)
-- Phase 11 — MOSS-TTSD experimental scene mode (2026-11-21; engine **available**, evidence in the Verification log)
-- Phases 1–9 — implemented and committed on 2026-11-21 (`159812e` phases 1–4 backend; `3f23a5e` UI, VoxCPM2/Chatterbox, timeline, mixer, AI writer). **Per-phase acceptance evidence was not recorded here at the time**; only the Phase 4 listening pack exists. Re-verify against §12 before release (see Known issues).
+- Phases 1–9 — implemented 2026-11-21 (`159812e`, `3f23a5e`). Per-phase evidence wasn't recorded at the time; the release checklist below re-verifies what they deliver.
+- Phase 10 — Long-form hardening (2026-11-21)
+- Phase 11 — MOSS-TTSD experimental scene mode (2026-11-21; engine **available**)
+- Phase 12 — Social exports, packaging, first-run wizard, docs (2026-11-21)
 
-## Task log (current phase)
-- [ ] Phase 12 not started as a phase. Drafts exist (audiogram export, electron-builder config, first-run wizard FFmpeg install and starter voices); verify them against the Phase 12 tasks first.
+## Release checklist (MASTER_PROMPT §2) with evidence
+Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly verified (what's missing is stated) · tests named are in `backend/tests/`, `apps/desktop/e2e/` or `engines/*/tests/`.
+
+**Voices**
+- ◐ Clone from WAV/MP3/M4A/FLAC (3 s – 10 min) or the mic, with auto-clean, A/B preview and an editable transcript — ✔ flow, consent and length limits (`test_clone_flow_requires_consent_and_saves`, `test_clone_rejects_short_audio`); ✔ cleanup engines on real models (tools GPU tests: Whisper word timings, RoFormer vocal isolation, VAD). Not automated: mic recording and the A/B preview UI (needs a manual check).
+- ✔ Describe a voice → 3 candidates → audition, regenerate, save (`test_design_voice_anchor_is_candidate`, `test_design_uses_sample_line_and_variation`, e2e `mvp.spec`); real engines: example prompts on Qwen3 and VoxCPM2 give voices 100+ Hz apart (see Verification log).
+- ✔ Voice records (type, source, consent, engine, tags, preview), rename/edit/duplicate/delete, `.podsmith-voice` export/import (`test_voice_export_import_roundtrip`).
+- ✔ Each voice works on every clone engine: the fixture voice renders on Qwen3, VoxCPM2 and Chatterbox with WER 0.0 (`scripts/engine-gpu-check.py`, [qa/engine-gpu.json](qa/engine-gpu.json)).
+
+**Scripts and rendering**
+- ✔ Line editor: speaker, text, emotion, intensity, speed, direction, gap/overlap, tags, undo/redo, autosave, shortcuts (all §9.3 shortcuts present; Ctrl+E added this phase) — e2e `mvp.spec`, vitest `bulk.test`.
+- ✔ Import `NAME: text`, `.md`, `.txt`, `.docx` with speaker detection and the cast-mapping dialog; lossless round-trip (`test_roundtrip` property test, `test_script_export_roundtrip`, e2e `import.spec`).
+- ◐ AI script generation (topic, URLs, files, presets, 30 s – 120 min; Claude or Ollama; outline → edit → segments) — ✔ against recorded fixtures (`test_outline_and_script_insertion`, `test_ingest_text_and_docx`). Not run against a live provider: no Anthropic key in this environment (`test_claude_live_outline` skipped), Ollama not installed.
+- ✔ Persistent queue, per-line cache, changed-lines-only re-render, survives restart, progress/ETA, auto-QA, auto-retry (`test_mvp_flow_import_render_export`, `test_qa_retry_selects_passing_take`, `test_force_kill_mid_render_and_mid_export_resumes`).
+- ✔ Up to 8 speakers with gaps, overlaps, interjections, backchannels (`test_eight_speakers_render_and_export_flac_m4a`, timeline gap-model tests).
+
+**Production**
+- ◐ Timeline with waveforms, scrub, playback, drag, trim, nudge, regenerate, take picker — ✔ layout and playback data (`test_timeline.py`, scene tests); drag/trim interaction is not e2e-tested.
+- ✔ Music/SFX, intro/outro, ducking, fades (`test_music_bed_ducks_under_speech`: ≥10 dB duck).
+- ✔ Mastering presets Podcast −16/−19 mono, Spotify −14, Broadcast −23, custom (`test_master_hits_target_and_ceiling`, `test_master_mono_downmix_still_on_target`).
+- ✔ Exports MP3, WAV 24-bit, FLAC, M4A, stems, chapters (embedded + JSON), SRT/VTT, transcript TXT/MD/DOCX, 9:16/1:1/16:9 audiogram with burned-in captions (`test_mvp_flow_import_render_export`, `test_eight_speakers…` for FLAC/AAC, `test_social_clip_preset_exports_a_ranged_vertical_audiogram`, `test_audiogram_renders`).
+
+**Performance and robustness**
+- ✔ 2-hour, 4-speaker, ~1,800-line project renders end to end, resumes after a force-kill, final mix within ±1 LU (stress test below; `test_force_kill…`).
+- ✔ UI responsive while rendering (e2e `perf.spec`: keystroke→paint p95 33 ms, < 100 ms target) and a smooth virtualised 1,800-line script (scroll p95 frame 19.8 ms, ~30 rows in the DOM).
+- ✔ All automated tests pass: `npm test`, `npm run e2e`, backend `pytest`, each engine's tests; GPU tests pass for every available engine (Qwen3, VoxCPM2, Chatterbox, Tools, MOSS-TTSD).
+- ✔ `npm run dist` builds `Podsmith-Setup-0.1.0.exe`; installed on this machine, the first-run wizard (data dir `D:\Podsmith`) creates the environments, downloads models and ends with every engine passing its self-test (`apps/desktop/scripts/qa-installed-wizard.mjs`, two runs below).
+
+## Task log (Phase 12, complete)
+- [x] Audiogram MP4 export with aspect presets and a time range; Social clip preset
+- [x] electron-builder NSIS installer (per-user, bundles uv 0.13.5, backend and engine sources and lockfiles); first launch builds the backend env asynchronously
+- [x] First-run wizard: data dir, GPU/FFmpeg check with winget install, engine selection with sizes, install progress, self-test of every engine, starter voices
+- [x] `npm run licenses`, README (install, first run, troubleshooting), `docs/USER_GUIDE.md`, `docs/SCRIPT_FORMAT.md`, `CHANGELOG.md`, CI workflow
+- [x] Final checks: lint, unit, backend, e2e, engine and GPU tests, 2-hour stress test, listening pack, installed-app wizard
+- [x] Also fixed this phase: licence violations in two engine envs, fake-passing self-tests, Chatterbox Turbo short references, MOSS GPU accounting, voice design steering, missing debug bundle / backup UI
 
 ## Task log (Phase 11, complete)
 - [x] `engines/moss_ttsd/` worker, pinned to HF revisions (model `c7cd852d87`, codec `3cd226ba29`); torch 2.9.1+cu128, transformers 5.0.0, bitsandbytes 0.50.2
@@ -49,6 +83,12 @@
 - 2026-11-21 — **MOSS codec swapped onto the GPU only when needed.** Resident, model + codec measured 14,461 MiB for a 17 s scene, under budget but with the KV cache (~147 KB per audio token, ~1.1 GB for a 10-minute scene) still to add. The codec now lives on the CPU in bf16 and moves to the GPU for encode/decode (~1 s each way); generation runs with the model alone. Measured peak 13,872 MiB. Rejected: codec on the CPU in fp32 (slow), int4 (not needed; quality risk).
 - 2026-11-21 — **Scene layout:** a ready, still-valid scene collapses its block into one layout entry. Its lines become sub-clips tagged `scene_id` (captions and the transcript work unchanged), and the mixer places the scene audio once on a "Scene" bus and stem. Validity is a hash of line ids, texts, speakers, voice anchors, engine and seed, so any edit falls back to per-line takes.
 - 2026-11-21 — **Scene turn timings from transcription.** MOSS returns no segments; Whisper word timestamps are assigned to turns in proportion to each turn's script word count (robust to a missed or extra word), falling back to text-length estimates. The same transcript gives the scene's WER for QA.
+- 2026-11-21 — **Non-commercial packages removed from engine envs** (found by `npm run licenses`): `diffq-fixed` (CC BY-NC 4.0, via audio-separator, imported only by its lazily-loaded Demucs architecture) and `kaldiio` 2.18.1 (wheel ships an NTT evaluation-only licence, via funasr, which voxcpm declares but never imports). Removed with uv `override-dependencies` using a never-true marker; separation and VoxCPM2 synthesis re-verified on the GPU. Noted, allowed: `pykakasi` (GPL-3.0, Chatterbox dependency; fetched from PyPI at first run, not redistributed by the installer), `soxr` (LGPL). Rejected: dropping audio-separator or VoxCPM2 (both required by §5).
+- 2026-11-21 — **Self-test fixture ships in the backend package** (`backend/src/podsmith/fixtures/anchor_en_au.*`, Qwen3 VoiceDesign, seed 1234, prompt in the JSON) instead of `backend/tests/fixtures` (§11.2), because packaged builds exclude `tests/` and self-tests then fell back to a sine tone.
+- 2026-11-21 — **Self-tests must exercise the engine:** dialogue-only engines render a two-turn scene; the tools engine transcribes the fixture (WER ≤ 0.3); the wizard self-tests every engine, not only TTS ones. Previously MOSS and Tools "passed" without testing anything.
+- 2026-11-21 — **Voice design is prompt-first** (user report: designed voices "all sound the same"). Causes found in the user's own design jobs: chips defaulted to an Australian accent and wrapped free text in a realistic template, chip clicks discarded hand edits, every candidate spoke the same audition line, and prompts named people/characters (models don't know names; Podsmith won't imitate real people). Now: free-text prompt with optional quick-add phrases, sample line, Variation (Qwen3 temperature 0.75/0.9/1.1; VoxCPM2 guidance 3.0/2.0/1.6; balanced = previous behaviour), name hint. Engines remain human-range; the user chose to add Maya1 and voice effects next.
+- 2026-11-21 — **No engine removal in the UI** (not in the spec): README documents deleting `envs\<engine>` and its model folders while the app is closed. Rejected for now: a destructive in-app delete late in the release.
+- 2026-11-21 — **CI workflow written, not run** (no remote). It installs FFmpeg with Chocolatey's `ffmpeg-shared` package, which is unverified.
 - 2026-11-21 — **Out-of-order work:** parts of Phase 12 (audiogram export, electron-builder config, first-run wizard FFmpeg install and starter voices) were drafted before Phases 10–11 were complete. They are committed but unverified against Phase 12 acceptance.
 
 ## Pinned versions actually installed
@@ -72,12 +112,18 @@
 |---|---|---|---|---|
 | mock | yes | 0 | – | contract tests pass; declares batch_size 4 |
 | qwen3 | yes (D:/Podsmith/models) | weights at load: design 4,112 MB, base 3,822 MB; with Whisper and batch-4 generation the card runs at ~12.2 GB (after the reconcile fix) | per-take median 0.70–0.76; wall-clock incl. QA 1.17–1.29 | batch_size 4 (≈90 % of lines batched); load ≈ 32 s per model |
-| moss_ttsd (experimental) | yes (D:/Podsmith/models: 16 GB HF + 6.7 GB codec + 9.2 GB int8) | model 9,320 MiB; whole-card peak 13,872 MiB during a scene | 2.3–2.7 (scene) | dialogue only; Apache-2.0; [engines/moss_ttsd/README.md](engines/moss_ttsd/README.md) |
-| voxcpm2, chatterbox, tools | see commit `3f23a5e` | not recorded | not recorded | numbers were never written here; re-measure |
+| moss_ttsd (experimental) | yes (D:/Podsmith/models: 16 GB HF + 6.7 GB codec + 9.2 GB int8) | model 9,320 MiB (+3.6 GB codec while encoding/decoding, now reported); whole-card peak 13,872 MiB during a scene | 2.3–2.7 (17 s scene); short self-test scene 7.7 | dialogue only; Apache-2.0; [engines/moss_ttsd/README.md](engines/moss_ttsd/README.md) |
+| voxcpm2 | yes | weights 5,124 MB | 1.62 (3 sentences, backend); self-test 2.08–2.24 | load 16–71 s; design guidance by Variation; funasr/kaldiio removed (licence) |
+| chatterbox | yes | weights 3,088 MB | 2.57 (3 sentences); self-test 2.30–2.73 | load 12–82 s; PerTh watermark kept; Turbo now accepts < 5 s references |
+| tools | yes | Whisper 2,500 MB | – | self-test transcribes the fixture: WER 0.0, 17 words, 2.8 s; diffq removed (licence) |
+
+GPU test suites (`pytest -m gpu`): Qwen3 1/1, VoxCPM2 1/1, Chatterbox 1/1 (after fixing the Turbo reference length), Tools 3/3, MOSS-TTSD 1/1. Backend-level check of three sentences per clone engine ([qa/engine-gpu.json](qa/engine-gpu.json)): every line WER 0.0. Peak card VRAM in that run (12.7 / 15.2 / 15.9 GB) is inflated: earlier engines' worker processes stay alive after unloading and keep their CUDA contexts.
 
 ## Listening checklist for the user
 - [qa/listening/phase-04/README.md](qa/listening/phase-04/README.md) — MVP render/mix/export pack.
 - [qa/listening/phase-11/README.md](qa/listening/phase-11/README.md) — MOSS-TTSD scene (speaker identity, turn-taking, int8 artefacts).
+- [qa/listening/phase-12/README.md](qa/listening/phase-12/README.md) — final pack on the release build: designed voices and a 20-line dialogue (Australian accents, consistency, turn-taking, artefacts).
+- Voice design: open **Voices → Design a voice** in the reinstalled app and try the three example prompts on both engines and at each Variation. Do the candidates now differ the way you'd expect?
 - Phase 10 changes mastering. Worth a listen: export any project and check the level matches earlier exports and there is no pumping or clipping on loud laughs (the limiter is now fed by a linear gain rather than loudnorm).
 
 ## Verification log
@@ -104,6 +150,17 @@
   - Install path: the adapter's one-time quantize-and-save ran in 73 s, left no partial folder, and is a no-op on the second call.
   - `npm run lint` clean · vitest 7/7 · backend pytest 84 passed, 1 deselected (live; 10 new scene tests) · moss_ttsd pytest 5/5 · Playwright e2e 2/2 (now includes "Render as scene" with the mock dialogue engine).
 
+- Phase 12 (2026-11-21), release build:
+  - **Installer:** `npm run dist` → `Podsmith-Setup-0.1.0.exe` (138 MB: sources, lockfiles, uv.exe, licence report; no environments or weights). Installed per-user with `/S`.
+  - **First-run wizard, run 1** (old draft build; `D:\Podsmith`, models already present): backend env in 37 s, all 5 engines installed and Ready, 4 starter voices, 19.5 min. Found: the wizard skipped the Tools self-test, and MOSS "passed" without testing.
+  - **First-run wizard, run 2** (final build installed over run 1; first-run reset; Tools and VoxCPM2 envs deleted so they rebuild from the licence-clean lockfiles): all 5 Ready in 9.2 min, every engine self-tested (Tools transcribed the fixture with WER 0.0; MOSS rendered a dialogue scene), `firstRunDone` true; the rebuilt envs contain no `diffq`, `kaldiio` or `funasr`.
+  - **GPU tests:** every engine passes `pytest -m gpu`; `engine-gpu-check.py` three sentences × Qwen3/VoxCPM2/Chatterbox, all WER 0.0.
+  - **Listening pack** ([qa/listening/phase-12/README.md](qa/listening/phase-12/README.md)): 20 lines on Qwen3, QA pass rate 100 %, master −16.0 LUFS, peak −1.3 dBFS, render RTF 2.65.
+  - **Stress test** ([qa/stress-mock-1800.json](qa/stress-mock-1800.json)): 1,800/1,800 lines, 2 h 49 min episode, render 203 s, export 247 s, **total 452 s** (< 600 s), **peak RSS 675 MB** (< 6 GB), **−16.0 LUFS**, −1.81 dBTP.
+  - **Responsiveness** (e2e `perf.spec`, 1,800 lines while 200 renders were pending): input p95 33 ms, scroll p95 frame 19.8 ms.
+  - **Voice design** (real engines): the Ancient giant and Fae trickster example prompts give 77–161 Hz vs 236–300 Hz median pitch on both engines; Wild widens the spread (VoxCPM2 giant 77–149 Hz vs 134–141 Hz on Similar).
+  - `npm run lint` clean · vitest 15/15 · backend pytest 93 passed, 1 deselected (live Claude, no key) · engine unit tests: mock 4, qwen3 2, voxcpm2 3, chatterbox 4, tools 1, moss_ttsd 7 · Playwright e2e 5/5 (app, import mapping, MVP, wizard, perf).
+
 ## Known issues / follow-ups
 - Scenes are not included in `.podsmith` project backups; restored projects use per-line takes.
 - MOSS has no tag vocabulary: non-verbal tags (`[laugh]`) are dropped and delivery/emotion settings are ignored inside a scene.
@@ -114,6 +171,11 @@
 - VRAM can still exceed the 14.5 GB budget for up to ~60 s after voice design finishes (design model resident while cloning batches run), until the idle guard lets it be evicted. Measured once at 15.6 GB of 16 GB. Possible follow-up: unload the design model when a design job completes.
 - Real-engine renders run at ~1.2–1.3× real time, so a 2-hour episode takes ~2.3–2.6 h to render on Qwen3. That is acceptable for v1, but the per-line QA transcription and retries are the next target (wall-clock RTF 1.17–1.29 vs per-take generation RTF 0.70–0.76, so render takes ~1.4–1.7× the generation time alone).
 - Before running GPU work, check `nvidia-smi`: other apps (ComfyUI) can hold most of the card.
-- Phases 1–9 acceptance evidence (VRAM/RTF per engine, WER numbers, listening packs for phases 5–9) was never recorded; re-run before Phase 12 sign-off.
+- Per-phase listening packs for phases 5–9 were never made; the Phase 12 pack and the GPU checks cover the same engines on the release build. VRAM/RTF per engine are now in the Engine status table.
+- Needs a manual check (not automated): microphone recording and the A/B cleanup preview in the clone wizard; timeline drag/trim by mouse; the AI writer against a live provider (no Anthropic key here; Ollama not installed).
+- Idle engine workers keep their CUDA contexts (~0.5–1 GB each) after their models unload, so whole-card VRAM creeps up as more engines are used in one session. Possible follow-up: stop idle workers instead of only unloading models.
+- MOSS self-test on a 5.4 s scene ran at RTF 7.7 in the installed app: fixed overhead dominates short scenes, and the codec's GPU visit wasn't counted (fixed in `e9729bb`, not yet re-measured in an installed build).
+- The installer isn't code-signed (SmartScreen warns); Windows 10 is untested; the CI workflow has never run.
+- The user's installed copy (Podsmith 0.1.0, `D:\Podsmith`) has the release build except `e9729bb` (MOSS footprint), which ships in the next build.
 - The stress script's cue asset `theme` is not in the asset library, so the music-cue path is exercised only up to the warning; the music bed path is covered by `tests/test_mix.py`.
 - `qa/stress-mock-300.json` is from before the mixer rewrite (peak RSS reads 0 because of an older measuring bug); left untracked.

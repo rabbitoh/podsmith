@@ -1,26 +1,26 @@
 {
   "engine": "mock",
   "lines_requested": 1800,
-  "import_s": 0.04,
+  "import_s": 0.08,
   "lines_inserted": 1811,
   "render_queued": 1800,
-  "render_s": 194.3,
+  "render_s": 202.5,
   "lines_ready": 1800,
   "lines_failed": [],
-  "timeline_s": 10167.3,
-  "export_s": 262.0,
+  "timeline_s": 10168.1,
+  "export_s": 247.1,
   "export_status": "done",
   "mix": {
-    "duration_ms": 10167890,
+    "duration_ms": 10168694,
     "lufs": -16.0,
-    "true_peak": -1.45,
+    "true_peak": -1.81,
     "target_lufs": -16.0,
     "target_tp": -1.0,
     "warnings": [
       "Cue asset 'theme' not found in the asset library"
     ]
   },
-  "total_s": 459.0,
-  "peak_rss_mb": 673.2,
+  "total_s": 452.4,
+  "peak_rss_mb": 674.5,
   "threads": 9
 }
