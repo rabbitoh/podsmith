@@ -31,7 +31,7 @@ export const EMOTIONS: Emotion[] = [
   'whisper'
 ]
 
-export const NONVERBAL_TAGS = ['laugh', 'chuckle', 'sigh', 'gasp', 'breath', 'cough', 'clears throat', 'hmm'] as const
+export const NONVERBAL_TAGS = ['laugh', 'chuckle', 'sigh', 'gasp', 'cough', 'clears throat', 'groan', 'sniff', 'crying', 'shush', 'breath', 'hmm'] as const
 
 export interface Delivery {
   emotion?: Emotion

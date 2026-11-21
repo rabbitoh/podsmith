@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 
-UNIFIED_TAGS = ["laugh", "chuckle", "sigh", "gasp", "breath", "cough", "clears throat", "hmm", "whisper"]
+UNIFIED_TAGS = ["laugh", "chuckle", "sigh", "gasp", "cough", "clears throat", "groan", "sniff", "crying", "shush",
+                "breath", "hmm", "whisper"]
 TAG_RE = re.compile(r"\[(/?)([a-zA-Z][a-zA-Z ]*)\]")
 
 

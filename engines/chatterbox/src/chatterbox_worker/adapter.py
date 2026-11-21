@@ -34,7 +34,9 @@ from podsmith_engine_sdk.audio import to_numpy, write_wav
 log = logging.getLogger("podsmith.chatterbox")
 ENGINE_VERSION = "chatterbox-tts-0.1.7"
 
-# Unified tag -> Turbo token. Verified against the Turbo tokenizer's added tokens (see README.md in this folder).
+# Unified tag -> Turbo token. Verified 2026-11-21 against added_tokens.json of ResembleAI/chatterbox-turbo:
+# [advertisement] [angry] [chuckle] [clear throat] [cough] [crying] [dramatic] [fear] [gasp] [groan] [happy]
+# [laugh] [narration] [sarcastic] [shush] [sigh] [sniff] [surprised] [whispering]
 TURBO_TAGS: dict[str, str] = {
     "laugh": "[laugh]",
     "chuckle": "[chuckle]",
@@ -42,7 +44,23 @@ TURBO_TAGS: dict[str, str] = {
     "gasp": "[gasp]",
     "cough": "[cough]",
     "clears throat": "[clear throat]",
-    "breath": "[breath]",
+    "groan": "[groan]",
+    "sniff": "[sniff]",
+    "crying": "[crying]",
+    "shush": "[shush]",
+    "whisper": "[whispering]",
+}
+# Delivery emotion -> Turbo style token (prefixed to the line when rendering on Turbo).
+TURBO_EMOTION: dict[str, str] = {
+    "angry": "[angry]",
+    "happy": "[happy]",
+    "excited": "[happy]",
+    "playful": "[happy]",
+    "sarcastic": "[sarcastic]",
+    "surprised": "[surprised]",
+    "fearful": "[fear]",
+    "whisper": "[whispering]",
+    "serious": "[dramatic]",
 }
 TAG_RE = re.compile(r"\[[a-z ]+\]")
 
@@ -164,11 +182,10 @@ class ChatterboxAdapter(EngineAdapter):
             raise EngineError("BAD_REFERENCE", f"reference audio missing: {ref}")
         warnings: list[str] = []
         text = req.text
-        if variant == "chatterbox":
+        if variant == "chatterbox" and TAG_RE.search(text):
             # original model has no tag vocabulary; strip any that slipped through
-            if TAG_RE.search(text):
-                warnings.append("tags need Chatterbox Turbo; removed")
-                text = " ".join(TAG_RE.sub(" ", text).split())
+            warnings.append("tags need Chatterbox Turbo; removed")
+            text = " ".join(TAG_RE.sub(" ", text).split())
         key = f"{variant}|{req.voice.anchor_sha}"
         exag = exaggeration_for(req.delivery.emotion, req.delivery.intensity)
         if key in self._conds:
@@ -182,8 +199,11 @@ class ChatterboxAdapter(EngineAdapter):
             wav = m.generate(text, audio_prompt_path=prompt, exaggeration=exag, cfg_weight=float(req.params.get("cfg_weight", cfg)),
                              temperature=float(req.params.get("temperature", 0.8)))
         else:
-            if req.delivery.emotion != "neutral":
-                warnings.append("Turbo ignores emotion intensity; tags only")
+            style = TURBO_EMOTION.get(req.delivery.emotion)
+            if style and req.delivery.intensity >= 0.3 and style not in text:
+                text = f"{style} {text}"
+            elif req.delivery.emotion not in ("neutral", *TURBO_EMOTION):
+                warnings.append(f"Turbo has no '{req.delivery.emotion}' style; rendered with tags only")
             wav = m.generate(text, audio_prompt_path=prompt, temperature=float(req.params.get("temperature", 0.8)))
         if prompt is not None:
             self._conds[key] = m.conds
