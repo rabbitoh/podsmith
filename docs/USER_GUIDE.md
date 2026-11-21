@@ -117,6 +117,12 @@ The **AI writer** tab drafts a script from your sources.
 estimated finish time in the **Jobs** drawer, and the queue carries on after you close and reopen Podsmith. Only
 changed lines re-render.
 
+The arrow next to **Render** chooses the engine for every line: **Each voice's own engine** (as set in the cast), or
+one engine for the whole project — for example VoxCPM2 when lines have emotions or `[cue]` directions, which Qwen3
+reads neutrally. Each engine is listed with what it can do. The button then shows your choice (**Render (7) ·
+VoxCPM2**), and lines made with a different engine render again. An engine set on a single line in the Inspector
+still takes priority.
+
 Every take is checked automatically: Podsmith transcribes it and compares it with your script, and checks speed,
 silences and clipping. Bad takes are retried with a new seed; lines that still fail are marked **Failed** with the
 reason. **Re-render failed** retries them all. **Ctrl+R** renders a line again with a new seed; earlier takes stay in

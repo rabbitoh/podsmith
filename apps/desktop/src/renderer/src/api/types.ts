@@ -204,6 +204,7 @@ export type ProjectType = 'podcast' | 'dialogue' | 'narration' | 'social'
 
 export interface ProjectSettings {
   pace: number
+  render_engine?: string | null
   mastering: string
   room_tone: boolean
   smart_routing: boolean

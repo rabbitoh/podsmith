@@ -70,10 +70,33 @@ def enqueue_lines(pid: str, line_ids: list[str], priority: int = 5, extra: dict[
 @router.post("/projects/{pid}/render")
 def render(pid: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     projects.get_project(pid)
+    if "engine" in body:  # "render every line with" (None / "" = each voice's own engine)
+        set_render_engine(pid, body["engine"] or None)
     ids = projects.renderable_line_ids(pid, body.get("line_ids"), bool(body.get("only_stale", True)))
     _check_ready(pid, ids)
     jobs = enqueue_lines(pid, ids, priority=2 if body.get("line_ids") and len(ids) <= 3 else 5)
     return {"queued": len(jobs), "job_ids": jobs}
+
+
+def set_render_engine(pid: str, engine: str | None) -> int:
+    """Choose one engine for every line (or None for each voice's own) and mark lines whose take came from a
+    different engine as stale, so the next render redoes exactly those. Returns how many lines went stale."""
+    s = services()
+    if engine is not None:
+        if not s.registry.available(engine):
+            raise PodsmithError("ENGINE_NOT_INSTALLED", f"Install {engine} first (Settings → Engines)", 409)
+        if not s.registry.manifest(engine).capabilities.clone:
+            raise PodsmithError("ENGINE_NO_CLONE", f"{engine} can't render your voices", 400)
+    projects.update_project(pid, {"settings": {"render_engine": engine}})
+    stale = []
+    for line in projects.list_lines(pid):
+        take = line.get("take")
+        if line["kind"] not in ("speech", "backchannel") or line["status"] not in ("ready", "qa_failed") or not take:
+            continue
+        if take.get("engine") != _engine_for_line(line):
+            stale.append(line["id"])
+    projects.mark_stale(pid, stale)
+    return len(stale)
 
 
 def _check_ready(pid: str, ids: list[str]) -> None:

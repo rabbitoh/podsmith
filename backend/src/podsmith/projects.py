@@ -416,6 +416,16 @@ def renderable_line_ids(pid: str, line_ids: list[str] | None, only_stale: bool) 
     return out
 
 
+def mark_stale(pid: str, line_ids: list[str]) -> None:
+    if not line_ids:
+        return
+    with database.transaction() as conn:
+        conn.executemany("UPDATE lines SET status='stale', updated_at=? WHERE id=?", [(now_iso(), lid) for lid in line_ids])
+    from .events import bus
+
+    bus.publish("line.status", project_id=pid, line_id=None, status="stale")
+
+
 def mark_queued(line_ids: list[str]) -> None:
     if not line_ids:
         return

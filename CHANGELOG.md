@@ -39,6 +39,8 @@ First release.
 - Project backup and restore (`.podsmith`); deleted items purged after 30 days.
 - Talking-head episode video through ComfyUI and LTX-2.3: a portrait per speaker, cuts to whoever is talking,
   lip-synced chunks that continue from the previous chunk's last frame, resumable, with the episode mix underneath.
+- Render menu: render every line with one engine (or each voice's own); lines from a different engine re-render.
+  Emotion warnings on engines without emotion control are now a single message that points there.
 - Delivery cues in square brackets (`[slower, deliberate]`, `[very excited]`, `[pause]`) that change pace, emotion and
   direction from that point in the line, offered in the editor's `[` menu.
 - Background video: an audiogram over LTX-2.3 footage made from a prompt (optionally from a start image), looped with

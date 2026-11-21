@@ -54,9 +54,13 @@ def split_speed(d: Delivery, caps: Capabilities) -> tuple[Delivery, float]:
     return d.model_copy(update={"speed": 1.0}), d.speed
 
 
+NO_EMOTION_WARNING = ("this engine can't do emotion or direction, so it was read neutrally — "
+                      "pick VoxCPM2 from the Render menu to hear it")
+
+
 def delivery_warnings(d: Delivery, caps: Capabilities, is_clone: bool = True) -> list[str]:
     warnings: list[str] = []
     expressive = d.emotion != "neutral" or bool(d.direction)
     if expressive and not (caps.instruct or caps.emotion_tags):
-        warnings.append("emotion/direction not supported by this engine; rendered neutral")
+        warnings.append(NO_EMOTION_WARNING)
     return warnings

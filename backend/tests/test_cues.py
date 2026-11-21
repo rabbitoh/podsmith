@@ -57,7 +57,7 @@ def test_plan_chunks_mixes_line_modifiers_and_cues() -> None:
     assert [(p.text, p.post_speed, p.pause_before_ms, p.delivery.emotion) for p in plans] == [
         ("One two three.", 0.88, 0, "calm"), ("Four five six.", 1.12, 500, "calm")]
     assert first.speed == 0.88 and abs(speed - 1.0) < 0.01
-    assert any("emotion/direction" in w for w in warnings)  # this engine can't do emotion
+    assert any("emotion or direction" in w for w in warnings)  # this engine can't do emotion
 
 
 def test_join_pieces_inserts_pauses() -> None:

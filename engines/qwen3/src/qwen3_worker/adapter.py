@@ -195,9 +195,7 @@ class Qwen3Adapter(EngineAdapter):
                 **self._gen_kwargs(batch[0]),
             )
             for i, req, wav in zip(idxs, batch, wavs, strict=True):
-                warnings: list[str] = []
-                if req.delivery.emotion != "neutral" or req.delivery.direction:
-                    warnings.append("Qwen3 clone model has no emotion control; rendered neutral")
+                warnings: list[str] = []  # no emotion control here; Podsmith's delivery check already says so
                 dur = write_wav(req.out_path, to_numpy(wav), sr)
                 results[i] = SynthResult(out_path=req.out_path, sample_rate=sr, duration_ms=dur,
                                          engine_version=ENGINE_VERSION, seed=req.seed, warnings=warnings)

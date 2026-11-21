@@ -3,12 +3,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage } from '../../api/client'
 import { useLines, useProject } from '../../api/hooks'
 import { Icon } from '../../components/icons'
-import { Button, ErrorBox, IconButton, Input, Spinner, cx, fmtMs } from '../../components/ui'
+import { ErrorBox, IconButton, Input, Spinner, cx, fmtMs } from '../../components/ui'
 import { usePlayer } from '../../audio/player'
 import { toast, useUi } from '../../stores/ui'
 import { useTransport } from './transport'
 import { ScriptTab } from '../script/ScriptTab'
 import { flushScript } from './useScript'
+import { RenderButton } from './RenderButton'
 
 const TimelineTab = lazy(() => import('../timeline/TimelineTab'))
 const MixTab = lazy(() => import('../mixer/MixTab'))
@@ -62,13 +63,14 @@ export default function ProjectPage({ id, tab }: { id: string; tab: string }) {
     }
   })
   const renderAll = useMutation({
-    mutationFn: async () => {
+    // engine: undefined = keep the current choice; null = each voice's own engine; an id = every line with that engine
+    mutationFn: async (engine?: string | null) => {
       await flushScript(id, qc)
-      return api.post<{ queued: number }>(`/projects/${id}/render`, { only_stale: true })
+      return api.post<{ queued: number }>(`/projects/${id}/render`, { only_stale: true, ...(engine !== undefined ? { engine } : {}) })
     },
     onSuccess: (r) => {
       toast.info(r.queued ? `Rendering ${r.queued} line${r.queued === 1 ? '' : 's'}…` : 'Everything is already rendered')
-      void qc.invalidateQueries({ queryKey: ['project', id, 'lines'] })
+      void qc.invalidateQueries({ queryKey: ['project', id] })
     },
     onError: (e) => toast.error('Cannot render yet', errorMessage(e))
   })
@@ -129,9 +131,7 @@ export default function ProjectPage({ id, tab }: { id: string; tab: string }) {
             {fmtMs(pos)} / {fmtMs(dur)}
           </span>
         </div>
-        <Button variant="primary" icon={<Icon.Bolt size={14} />} loading={renderAll.isPending} disabled={pending === 0} onClick={() => renderAll.mutate()}>
-          Render{pending ? ` (${pending})` : ''}
-        </Button>
+        <RenderButton current={project.data.settings.render_engine ?? null} pending={pending} loading={renderAll.isPending} onRender={(engine) => renderAll.mutate(engine)} />
       </header>
       <div className="flex-1 min-h-0 flex">
         <Suspense fallback={<div className="p-6"><Spinner /></div>}>

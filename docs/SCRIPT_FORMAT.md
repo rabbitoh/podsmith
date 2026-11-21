@@ -55,7 +55,8 @@ keeps the current delivery. Several cues can share a bracket, separated by comma
 
 `deliberate`, `measured` and `thoughtful` also slow the pace slightly, and `urgent` and `breathless` speed it up, so
 they have an effect on every engine. Where an engine can't follow an emotion or direction, the line still renders and
-shows a warning. In the editor, typing `[` offers common cues next to the non-verbal tags.
+shows a warning — choose VoxCPM2 from the arrow next to **Render** to render every line with an engine that follows
+them. In the editor, typing `[` offers common cues next to the non-verbal tags.
 
 ### Modifiers
 

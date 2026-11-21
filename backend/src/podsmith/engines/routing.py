@@ -13,9 +13,13 @@ from typing import Any
 from .tags import find_tags
 
 
-def base_engine(line: dict[str, Any], speaker: dict[str, Any] | None, voice: dict[str, Any] | None) -> str | None:
+def base_engine(line: dict[str, Any], speaker: dict[str, Any] | None, voice: dict[str, Any] | None,
+                project_settings: dict[str, Any] | None = None) -> str | None:
+    """Line override > the project's "render every line with" engine > the speaker's engine > the voice's default."""
     if line.get("engine_override"):
         return line["engine_override"]
+    if project_settings and project_settings.get("render_engine"):
+        return str(project_settings["render_engine"])
     if speaker and speaker.get("engine"):
         return speaker["engine"]
     return voice["default_engine"] if voice else None
@@ -23,8 +27,9 @@ def base_engine(line: dict[str, Any], speaker: dict[str, Any] | None, voice: dic
 
 def pick_engine(line: dict[str, Any], speaker: dict[str, Any] | None, voice: dict[str, Any] | None,
                 project_settings: dict[str, Any], registry: Any) -> str | None:
-    base = base_engine(line, speaker, voice)
-    if line.get("engine_override") or not project_settings.get("smart_routing"):
+    base = base_engine(line, speaker, voice, project_settings)
+    # an explicit choice (per line, or one engine for the whole project) beats smart routing
+    if line.get("engine_override") or project_settings.get("render_engine") or not project_settings.get("smart_routing"):
         return base
     from ..script.cues import first_patch
 
