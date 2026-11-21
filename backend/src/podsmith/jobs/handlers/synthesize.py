@@ -14,6 +14,7 @@ import numpy as np
 from podsmith_engine_sdk.protocol import SynthRequest, TranscribeRequest, VoiceRef
 
 from ... import files, projects
+from ...audio import effects as fxmod
 from ...audio import io as aio
 from ...audio.loudness import level_to
 from ...audio.qa import QaReport, QaThresholds, evaluate
@@ -267,6 +268,9 @@ def save_take(s: Services, p: Prep, best: dict[str, Any]) -> dict[str, Any]:
         "qa_json": qa_dict, "word_timings_json": best["words"],
     }
     projects.insert_take(take)
+    fx = fxmod.from_dict(p.voice.get("effects"))
+    if fx.is_active():  # the voice's effects, ready before the UI is told the take exists
+        fxmod.ensure_fx(Path(take["path"]), fx)
     line = projects.get_line(line_id)
     prev = projects.get_take(line["selected_take_id"]) if line.get("selected_take_id") else None
     prev_passed = bool(prev and (prev.get("qa") or {}).get("passed", True))

@@ -190,9 +190,27 @@ def delete_speaker(sid: str) -> None:
 # ---- takes --------------------------------------------------------------------------------------
 
 
-def _take_api(t: dict[str, Any]) -> dict[str, Any]:
+def speaker_effects(conn: Any, pid: str) -> dict[str, Any]:
+    """speaker id -> active voice Effects, for the project's speakers whose voice has effects."""
+    from .audio import effects as fxmod
+
+    out = {}
+    for r in conn.execute("SELECT s.id, v.effects_json FROM speakers s JOIN voices v ON v.id = s.voice_id"
+                          " WHERE s.project_id = ? AND v.effects_json IS NOT NULL", (pid,)).fetchall():
+        fx = fxmod.from_dict(json.loads(r["effects_json"]))
+        if fx.is_active():
+            out[r["id"]] = fx
+    return out
+
+
+def _take_api(t: dict[str, Any], fx: Any = None) -> dict[str, Any]:
     params = t.get("params") or {}
-    return {"id": t["id"], "url": files.url_for(t["path"]) if Path(t["path"]).exists() else None,
+    path = Path(t["path"])
+    if fx is not None:  # play the voice's effected copy once it has been rendered
+        from .audio import effects as fxmod
+
+        path = fxmod.playback_path(path, fx)
+    return {"id": t["id"], "url": files.url_for(path) if path.exists() else None, "effects": fx is not None,
             "duration_ms": t["duration_ms"], "engine": t["engine"], "seed": t["seed"], "qa": t.get("qa"),
             "created_at": t["created_at"], "trim_start_ms": t["trim_start_ms"], "trim_end_ms": t["trim_end_ms"],
             "gain_db": t["gain_db"], "warnings": params.get("warnings", []), "model_id": t.get("model_id")}
@@ -287,9 +305,10 @@ def list_lines(pid: str, with_takes: bool = True) -> list[dict[str, Any]]:
                 "SELECT line_id, COUNT(*) AS n FROM takes WHERE line_id IN (SELECT id FROM lines WHERE project_id=?) GROUP BY line_id",
                 (pid,),
             ).fetchall()}
+            fx_by_speaker = speaker_effects(conn, pid)
             for ln in lines:
                 t = takes.get(ln.get("selected_take_id"))
-                ln["take"] = _take_api(t) if t else None
+                ln["take"] = _take_api(t, fx_by_speaker.get(ln.get("speaker_id") or "")) if t else None
                 ln["take_count"] = counts.get(ln["id"], 0)
                 ln["warnings"] = (t.get("params") or {}).get("warnings", []) if t else []
                 ln["error"] = _line_errors.get(ln["id"]) if ln["status"] == "error" else None

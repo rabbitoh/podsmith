@@ -25,8 +25,9 @@ import numpy as np
 import soundfile as sf
 
 from .. import projects
+from ..db import database
 from ..db import seed as settings
-from . import ffmpeg
+from . import effects, ffmpeg
 from . import io as aio
 from .loudness import StreamingMeter, measure_file
 
@@ -279,6 +280,8 @@ def mix_project(pid: str, data_dir: Path, out_path: Path, preset_key: str | None
         # -- placements per track
         placed: dict[str, list[_Placed]] = {}
         intervals: list[tuple[int, int]] = []
+        with database.connect() as conn:
+            fx_by_speaker = projects.speaker_effects(conn, pid)  # voice effects, rendered here if not yet cached
         for c in lay.clips:
             if c.scene_id:  # voiced by its scene's audio (placed below), not by the line's own take
                 continue
@@ -294,7 +297,8 @@ def mix_project(pid: str, data_dir: Path, out_path: Path, preset_key: str | None
             spk = speakers.get(key, {})
             gain = aio.db_to_gain(c.gain_db + float(raw.get("gain_db") or 0) + float(spk.get("gain_db") or 0))
             start = int(c.start_ms * SR / 1000)
-            placed.setdefault(key, []).append(_Placed(start, raw["path"], trim_s, max(0, length), gain))
+            path = str(effects.ensure_fx(Path(raw["path"]), fx_by_speaker[key])) if key in fx_by_speaker else raw["path"]
+            placed.setdefault(key, []).append(_Placed(start, path, trim_s, max(0, length), gain))
             intervals.append((start, start + max(0, length)))
         for sp in _scene_placements(lay):
             placed.setdefault(SCENE_BUS, []).append(sp)

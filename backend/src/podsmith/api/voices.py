@@ -193,6 +193,31 @@ async def import_voice(file: UploadFile = File(...)) -> dict[str, Any]:
     return {"voice": voices.to_api(voices.get_row(v["id"]))}
 
 
+@router.get("/effects/presets")
+def effect_presets() -> list[dict[str, Any]]:
+    from ..audio import effects as fxmod
+
+    return fxmod.preset_list()
+
+
+@router.post("/{voice_id}/effects/preview")
+def preview_effects(voice_id: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """Audition effect settings (not saved) on the voice's preview clip, or its reference if it has none."""
+    from ..audio import effects as fxmod
+
+    v = voices.get_row(voice_id)
+    src = Path(v.get("preview_path") or v["anchor_path"])
+    if not src.exists():
+        raise PodsmithError("NOT_FOUND", "This voice has no audio to preview", 404)
+    fx = fxmod.from_dict(body.get("effects"))
+    work = services().cfg.sub("cache", "fx-preview")
+    base = work / f"{voice_id}{src.suffix}"
+    if not base.exists() or base.stat().st_mtime < src.stat().st_mtime:
+        shutil.copyfile(src, base)  # effected copies land in the cache, never beside the voice's own files
+    out = fxmod.ensure_fx(base, fx)
+    return {"url": files.url_for(out), "active": fx.is_active(), "effects": fxmod.to_dict(fx)}
+
+
 @router.get("/{voice_id}")
 def get_voice(voice_id: str) -> dict[str, Any]:
     return voices.to_api(voices.get_row(voice_id), with_clips=True)

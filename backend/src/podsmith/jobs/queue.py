@@ -24,6 +24,7 @@ LANES: dict[str, str] = {
     "backchannel_bank": "gpu",
     "starter_voices": "gpu",
     "mix": "cpu",
+    "apply_effects": "cpu",
     "export": "cpu",
     "peaks": "cpu",
     "install_engine": "io",

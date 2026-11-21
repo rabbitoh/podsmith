@@ -18,7 +18,7 @@ from ..util.hashing import sha256_file
 from ..util.ids import new_id
 
 VOICE_FIELDS = {"name", "description", "accent", "gender", "age_range", "tags", "default_engine", "default_delivery",
-                "anchor_transcript", "consent_subject", "consent_note", "language"}
+                "anchor_transcript", "consent_subject", "consent_note", "language", "effects"}
 
 
 def voices_root(data_dir: Path) -> Path:
@@ -122,7 +122,13 @@ def update(voice_id: str, patch: dict[str, Any]) -> dict[str, Any]:
     for k, v in patch.items():
         if k not in VOICE_FIELDS:
             continue
-        if k in ("tags", "default_delivery"):
+        if k == "effects":
+            from ..audio import effects as fxmod
+
+            fx = fxmod.from_dict(v)
+            sets.append("effects_json=?")
+            args.append(dumps(fxmod.to_dict(fx)) if fx.is_active() else None)
+        elif k in ("tags", "default_delivery"):
             sets.append(f"{k}_json=?")
             args.append(dumps(v))
         else:
@@ -135,6 +141,10 @@ def update(voice_id: str, patch: dict[str, Any]) -> dict[str, Any]:
             conn.execute(f"UPDATE voices SET {','.join(sets)} WHERE id=?", (*args, voice_id))
         if "anchor_transcript" in patch:
             mark_dependent_lines_stale(voice_id)
+        if "effects" in patch:  # build effected copies of this voice's takes in the background
+            from ..jobs import queue
+
+            queue.enqueue("apply_effects", {"voice_id": voice_id}, ref_id=voice_id, priority=3)
     write_mirror(voice_id)
     bus.publish("voices.changed", voice_id=voice_id)
     return get_row(voice_id)

@@ -151,6 +151,23 @@ export interface Voice {
   created_at: string
   updated_at: string
   clips?: VoiceClip[]
+  effects?: VoiceEffects | null
+}
+
+/** Per-voice character effects, applied to derived copies of every take (MASTER_PROMPT addendum). */
+export interface VoiceEffects {
+  preset: string
+  pitch: number // semitones, -12..+12
+  formant: 'auto' | 'shifted' | 'preserved'
+  reverb: number // 0..1
+}
+
+export interface EffectPreset {
+  id: string
+  label: string
+  pitch: number
+  formant: 'shifted' | 'preserved'
+  reverb: number
 }
 
 export interface CleanStepResult {

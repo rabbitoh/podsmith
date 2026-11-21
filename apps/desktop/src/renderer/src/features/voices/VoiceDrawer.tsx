@@ -9,6 +9,7 @@ import { Badge, Button, ConfirmDialog, Field, IconButton, Input, Select, Spinner
 import { Waveform } from '../../components/Waveform'
 import { toast } from '../../stores/ui'
 import { ACCENTS } from './VoiceLibrary'
+import { VoiceEffectsPanel } from './VoiceEffects'
 
 const CONSENT: Record<string, string> = {
   self: 'My own voice',
@@ -158,6 +159,7 @@ export function VoiceDrawer({ id, onClose }: { id: string; onClose: () => void }
             </div>
             {(previewUrl || v.preview_url) && <Waveform url={fileUrl(previewUrl ?? v.preview_url)} height={40} label="preview" />}
           </div>
+          <VoiceEffectsPanel voice={v} />
           <div className="border-t border-border pt-4 flex gap-2 flex-wrap">
             <Button size="sm" icon={<Icon.Copy size={13} />} onClick={() => dup.mutate()}>
               Duplicate

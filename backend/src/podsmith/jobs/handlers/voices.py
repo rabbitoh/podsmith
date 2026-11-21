@@ -21,6 +21,7 @@ from ...audio import io as aio
 from ...audio.loudness import level_to
 from ...db import seed
 from ...errors import PodsmithError
+from ...events import bus
 from ...util.ids import new_id
 from ...voices import drafts
 from ...voices import service as voices
@@ -266,3 +267,28 @@ __all__ = ["clean_voice", "design_voice", "preview", "design_candidate_path", "n
 
 # Expose the synth request type for tests that build requests manually.
 _ = SynthRequest
+
+
+@handler("apply_effects")
+def apply_effects(ctx: JobContext) -> dict[str, Any]:
+    """Render effected copies of every selected take voiced by this voice (after its effects change)."""
+    from ...audio import effects as fxmod
+    from ...db import database
+
+    voice_id = ctx.payload["voice_id"]
+    fx = fxmod.from_dict(voices.get_row(voice_id).get("effects"))
+    with database.connect() as conn:
+        rows = conn.execute(
+            "SELECT t.path, l.project_id, l.id AS line_id FROM takes t JOIN lines l ON l.selected_take_id = t.id"
+            " JOIN speakers s ON s.id = l.speaker_id WHERE s.voice_id = ?", (voice_id,)).fetchall()
+    projects_touched: set[str] = set()
+    for i, r in enumerate(rows):
+        ctx.check_cancelled()
+        if fx.is_active():
+            fxmod.ensure_fx(Path(r["path"]), fx)
+        projects_touched.add(r["project_id"])
+        if i % 20 == 0:
+            ctx.progress(i / max(1, len(rows)), f"Applying voice effects ({i}/{len(rows)})")
+    for pid in projects_touched:
+        bus.publish("line.status", project_id=pid, line_id=None, status="effects")
+    return {"takes": len(rows), "active": fx.is_active(), "effects": fxmod.to_dict(fx)}
