@@ -433,7 +433,8 @@ def timeline_api(pid: str) -> dict[str, Any]:
         clips.append({"line_id": c.line_id, "track": c.speaker_id or "unassigned", "start_ms": c.start_ms,
                       "end_ms": c.end_ms, "take_id": t["id"] if t else None, "url": t["url"] if t else None,
                       "overlap": c.overlap, "kind": c.kind, "speaker_id": c.speaker_id, "estimated": c.estimated,
-                      "trim_start_ms": t["trim_start_ms"] if t else 0, "gain_db": c.gain_db + (t["gain_db"] if t else 0),
+                      "trim_start_ms": t["trim_start_ms"] if t else 0, "trim_end_ms": t["trim_end_ms"] if t else 0,
+                      "gain_db": c.gain_db + (t["gain_db"] if t else 0),
                       "text": ln["text"], "status": ln["status"]})
     items = list_timeline_items(pid)
     tracks = [{"id": s["id"], "label": s["name"], "color": s["color"], "kind": "speaker"} for s in speakers]

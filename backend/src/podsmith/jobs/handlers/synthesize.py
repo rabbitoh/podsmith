@@ -18,6 +18,7 @@ from ...audio.loudness import level_to
 from ...audio.qa import QaReport, QaThresholds, evaluate
 from ...db import seed as settings
 from ...engines import delivery as dmod
+from ...engines.routing import pick_engine
 from ...engines.tags import map_tags
 from ...errors import PodsmithError
 from ...events import bus
@@ -165,7 +166,8 @@ def synthesize_line(ctx: JobContext) -> dict[str, Any]:
         raise PodsmithError("NO_VOICE", "This line's speaker has no voice assigned", 400)
     voice = voices.get_row(speaker["voice_id"])
     ref = voices.voice_ref(voice)
-    engine_id = line.get("engine_override") or speaker.get("engine") or voice["default_engine"]
+    project = projects.get_project(project_id)
+    engine_id = pick_engine(line, speaker, voice, project["settings"], s.registry) or voice["default_engine"]
     if not s.registry.available(engine_id):
         raise PodsmithError("ENGINE_NOT_INSTALLED", f"Engine '{engine_id}' is not installed", 409)
     manifest = s.registry.manifest(engine_id)

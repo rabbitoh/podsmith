@@ -1,0 +1,42 @@
+[project]
+name = "podsmith-voxcpm2-worker"
+version = "0.1.0"
+description = "Podsmith engine worker for VoxCPM2 (Apache-2.0): voice design, cloning, emotion/pace tags"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "podsmith-engine-sdk",
+    "voxcpm==2.0.3",
+    "kaldifst==1.9.0",  # 1.9.1 has no win_amd64 cp312 wheel (would need CMake + MSVC)
+    "torch==2.8.0",
+    "torchaudio==2.8.0",
+    "huggingface_hub>=0.30",
+]
+
+[project.scripts]
+voxcpm2-worker = "voxcpm2_worker.adapter:main"
+
+[tool.uv]
+environments = ["sys_platform == 'win32'"]
+
+[tool.uv.sources]
+podsmith-engine-sdk = { path = "../sdk", editable = true }
+torch = [{ index = "pytorch-cu128" }]
+torchaudio = [{ index = "pytorch-cu128" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/voxcpm2_worker"]
+
+[tool.pytest.ini_options]
+markers = ["gpu: requires CUDA + downloaded models"]

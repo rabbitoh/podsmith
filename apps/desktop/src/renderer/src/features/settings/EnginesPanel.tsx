@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage, fileUrl } from '../../api/client'
 import { useEngines, useJob, jobError } from '../../api/queries'
+import { useShowMock } from '../../api/useShowMock'
 import type { Engine } from '../../api/types'
 import { Icon } from '../../components/icons'
 import { Badge, Button, Progress, Spinner } from '../../components/ui'
@@ -18,6 +19,7 @@ const STATUS: Record<string, { tone: 'success' | 'warning' | 'danger' | 'neutral
 
 export function EnginesPanel() {
   const engines = useEngines()
+  const showMock = useShowMock()
   return (
     <div className="max-w-4xl flex flex-col gap-4">
       <div>
@@ -29,7 +31,7 @@ export function EnginesPanel() {
       </div>
       {engines.isLoading && <Spinner />}
       {engines.data
-        ?.filter((e) => e.kind !== 'mock' || import.meta.env.DEV)
+        ?.filter((e) => e.kind !== 'mock' || showMock)
         .map((e) => <EngineCard key={e.id} engine={e} />)}
     </div>
   )

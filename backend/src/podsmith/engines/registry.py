@@ -161,7 +161,10 @@ class Registry:
     # ---- process env ----------------------------------------------------------------------
     def _env(self, engine_id: str) -> dict[str, str]:
         env = dict(os.environ)
-        env["HF_HOME"] = str(self.cfg.sub("models", "hf"))
+        hf = self.cfg.models_dir / "hf"
+        hf.mkdir(parents=True, exist_ok=True)
+        env["HF_HOME"] = str(hf)
+        env["PODSMITH_MODELS_DIR"] = str(self.cfg.models_dir)
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["PODSMITH_DATA_DIR"] = str(self.cfg.data_dir)

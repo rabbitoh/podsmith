@@ -1,0 +1,52 @@
+"""Engine choice per line (MASTER_PROMPT §6.5 decision 2).
+
+Default: one engine per speaker (speaker.engine or voice.default_engine). With the project's opt-in
+"smart routing", lines with non-verbal tags go to an engine that supports them (Chatterbox Turbo) and
+strongly emotional lines go to an engine with emotion control (VoxCPM2). An explicit per-line override
+always wins.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .tags import find_tags
+
+
+def base_engine(line: dict[str, Any], speaker: dict[str, Any] | None, voice: dict[str, Any] | None) -> str | None:
+    if line.get("engine_override"):
+        return line["engine_override"]
+    if speaker and speaker.get("engine"):
+        return speaker["engine"]
+    return voice["default_engine"] if voice else None
+
+
+def pick_engine(line: dict[str, Any], speaker: dict[str, Any] | None, voice: dict[str, Any] | None,
+                project_settings: dict[str, Any], registry: Any) -> str | None:
+    base = base_engine(line, speaker, voice)
+    if line.get("engine_override") or not project_settings.get("smart_routing"):
+        return base
+    tags = set(find_tags(line.get("text", "")))
+    delivery = line.get("delivery") or {}
+    expressive = (delivery.get("emotion") or "neutral") != "neutral" and float(delivery.get("intensity", 0.5)) >= 0.5
+
+    def supports(engine_id: str, need_tags: set[str], need_emotion: bool) -> bool:
+        if not registry.available(engine_id):
+            return False
+        try:
+            caps = registry.manifest(engine_id).capabilities
+        except Exception:
+            return False
+        if need_tags and not need_tags.issubset(set(caps.nonverbal_tags)):
+            return False
+        return not (need_emotion and not (caps.instruct or caps.emotion_tags))
+
+    if tags and base and not supports(base, tags, False):
+        for candidate in ("chatterbox", "voxcpm2"):
+            if supports(candidate, tags, False):
+                return candidate
+    if expressive and base and not supports(base, set(), True):
+        for candidate in ("voxcpm2", "chatterbox"):
+            if supports(candidate, set(), True):
+                return candidate
+    return base

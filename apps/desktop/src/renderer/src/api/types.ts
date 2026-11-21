@@ -268,7 +268,7 @@ export interface Line {
   seed: number | null
   selected_take_id: string | null
   status: LineStatus
-  cue: { asset?: string; asset_id?: string; gain_db?: number; fade_ms?: number; duck?: boolean; seconds?: number } | null
+  cue: { asset?: string; gain_db?: number; fade_ms?: number; duck?: boolean; loop?: boolean; ms?: number } | null
   take?: TakeSummary | null
   take_count?: number
   error?: string | null

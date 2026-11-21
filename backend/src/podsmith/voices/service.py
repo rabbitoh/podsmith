@@ -13,6 +13,7 @@ from .. import files
 from ..db import database
 from ..db.database import dumps, now_iso, row_to_dict
 from ..errors import PodsmithError, not_found
+from ..events import bus
 from ..util.hashing import sha256_file
 from ..util.ids import new_id
 
@@ -111,6 +112,7 @@ def create(data_dir: Path, *, name: str, kind: str, anchor_src: Path, anchor_tra
         for c in clips:
             conn.execute(f"INSERT INTO voice_clips({','.join(c)}) VALUES ({','.join('?' * len(c))})", tuple(c.values()))
     write_mirror(vid)
+    bus.publish("voices.changed", voice_id=vid)
     return get_row(vid)
 
 
@@ -134,18 +136,21 @@ def update(voice_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         if "anchor_transcript" in patch:
             mark_dependent_lines_stale(voice_id)
     write_mirror(voice_id)
+    bus.publish("voices.changed", voice_id=voice_id)
     return get_row(voice_id)
 
 
 def set_preview(voice_id: str, path: Path) -> None:
     with database.transaction() as conn:
         conn.execute("UPDATE voices SET preview_path=?, updated_at=? WHERE id=?", (str(path), now_iso(), voice_id))
+    bus.publish("voices.changed", voice_id=voice_id)
 
 
 def soft_delete(voice_id: str) -> None:
     get_row(voice_id)
     with database.transaction() as conn:
         conn.execute("UPDATE voices SET deleted_at=? WHERE id=?", (now_iso(), voice_id))
+    bus.publish("voices.changed", voice_id=voice_id)
 
 
 def restore(voice_id: str) -> dict[str, Any]:

@@ -34,23 +34,22 @@ def batch(pid: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 
 def _engine_for_line(line: dict[str, Any]) -> str | None:
-    if line.get("engine_override"):
-        return line["engine_override"]
+    from ..engines.routing import pick_engine
+    from ..voices import service as voices
+
+    speaker = voice = None
     if line.get("speaker_id"):
         try:
-            spk = projects.get_speaker(line["speaker_id"])
+            speaker = projects.get_speaker(line["speaker_id"])
+            if speaker.get("voice_id"):
+                voice = voices.get_row(speaker["voice_id"])
         except PodsmithError:
-            return None
-        if spk.get("engine"):
-            return spk["engine"]
-        if spk.get("voice_id"):
-            from ..voices import service as voices
-
-            try:
-                return voices.get_row(spk["voice_id"])["default_engine"]
-            except PodsmithError:
-                return None
-    return None
+            pass
+    try:
+        settings = projects.get_project(line["project_id"])["settings"]
+    except PodsmithError:
+        settings = {}
+    return pick_engine(line, speaker, voice, settings, services().registry)
 
 
 def enqueue_lines(pid: str, line_ids: list[str], priority: int = 5, extra: dict[str, Any] | None = None) -> list[str]:
@@ -130,6 +129,33 @@ def select_take(line_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any
     projects.select_take(line_id, take["id"], status="ready" if qa.get("passed", True) else "qa_failed")
     bus.publish("line.status", project_id=line["project_id"], line_id=line_id, status="ready", take_id=take["id"])
     return ok()
+
+
+@router.get("/takes/{take_id}/peaks")
+def take_peaks(take_id: str) -> dict[str, Any]:
+    from pathlib import Path
+
+    from ..audio.peaks import peaks_for
+
+    t = projects.get_take(take_id)
+    if t is None:
+        raise not_found("take", take_id)
+    return peaks_for(Path(t["path"]))
+
+
+@router.get("/assets/{asset_id}/peaks")
+def asset_peaks(asset_id: str) -> dict[str, Any]:
+    from pathlib import Path
+
+    from ..audio import ffmpeg
+    from ..audio.peaks import peaks_for
+
+    a = projects.get_asset(asset_id)
+    src = Path(a["path"])
+    wav = src.with_suffix(".mixcache.wav")
+    if not wav.exists():
+        ffmpeg.to_wav(src, wav, 48000, 2)
+    return peaks_for(wav)
 
 
 @router.patch("/takes/{take_id}")

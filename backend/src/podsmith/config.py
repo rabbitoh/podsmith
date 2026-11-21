@@ -37,9 +37,17 @@ class Config:
     envs_in_data_dir: bool = False
     uv_exe: str = "uv"
 
+    models_dir_override: Path | None = None
+
     @property
     def db_path(self) -> Path:
         return self.data_dir / "library.db"
+
+    @property
+    def models_dir(self) -> Path:
+        p = self.models_dir_override or Path(os.environ.get("PODSMITH_MODELS_DIR") or self.data_dir / "models")
+        p.mkdir(parents=True, exist_ok=True)
+        return p
 
     @property
     def engines_dir(self) -> Path:

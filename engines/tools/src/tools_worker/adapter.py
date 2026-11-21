@@ -76,7 +76,8 @@ class ToolsAdapter(EngineAdapter):
         self._whisper: Any = None
         self._separator: Any = None
         self._vad: Any = None
-        self.models_dir = Path(os.environ.get("PODSMITH_DATA_DIR", ".")) / "models" / "tools"
+        base = os.environ.get("PODSMITH_MODELS_DIR") or str(Path(os.environ.get("PODSMITH_DATA_DIR", ".")) / "models")
+        self.models_dir = Path(base) / "tools"
 
     # ---- lifecycle --------------------------------------------------------------------------
     def load(self, model: str) -> LoadResult:
@@ -137,7 +138,15 @@ class ToolsAdapter(EngineAdapter):
     def transcribe(self, req: TranscribeRequest) -> TranscribeResult:
         if self._whisper is None:
             self.load("whisper")
-        segments, info = self._whisper.transcribe(req.path, language=req.language or None,
+        # Decode ourselves (soundfile + resample) instead of letting faster-whisper use PyAV: the installed PyAV
+        # rejects faster-whisper's `metadata_errors` argument.
+        audio, sr = read_mono(req.path)
+        if sr != 16000:
+            import torch
+            import torchaudio.functional as AF
+
+            audio = AF.resample(torch.from_numpy(np.ascontiguousarray(audio)), sr, 16000).numpy()
+        segments, info = self._whisper.transcribe(audio.astype(np.float32), language=req.language or None,
                                                   word_timestamps=req.word_timestamps, beam_size=5,
                                                   condition_on_previous_text=False)
         words: list[Word] = []

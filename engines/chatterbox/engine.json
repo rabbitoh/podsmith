@@ -1,0 +1,11 @@
+{
+  "id": "chatterbox",
+  "entry": "chatterbox-worker",
+  "kind": "tts",
+  "name": "Chatterbox (Resemble AI)",
+  "licence": "MIT",
+  "watermark": "PerTh",
+  "description": "Natural cloning with emotion exaggeration, plus Turbo for laughs and sighs. Output carries Resemble's inaudible PerTh watermark.",
+  "download_gb": 5,
+  "start_timeout_s": 300
+}

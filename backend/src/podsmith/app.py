@@ -26,7 +26,7 @@ HANDLER_MODULES = [
     "install", "selftest", "synthesize", "voices", "mix", "export", "ai", "audition", "scene",
 ]
 ROUTER_MODULES = [
-    "system", "engines", "jobs", "voices", "projects", "lines", "assets", "ai", "export",
+    "system", "engines", "jobs", "voices", "projects", "lines", "assets", "ai", "export", "audition",
 ]
 OPEN_PATHS = {"/api/v1/health"}
 

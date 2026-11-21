@@ -53,6 +53,7 @@ export function App() {
         }
       }
       if (e.type === 'engine.status') void qc.invalidateQueries({ queryKey: ['engines'] })
+      if (e.type === 'voices.changed') void qc.invalidateQueries({ queryKey: ['voices'] })
       if (e.type === 'line.status' && typeof e.project_id === 'string') {
         void qc.invalidateQueries({ queryKey: ['project', e.project_id, 'lines'] })
         void qc.invalidateQueries({ queryKey: ['project', e.project_id, 'timeline'] })
