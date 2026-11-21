@@ -29,3 +29,11 @@ def test_design_then_clone(tmp_path: Path) -> None:
                                     out_path=str(out)))
     assert res.duration_ms > 1000 and sf.info(str(out)).frames > 0
     run_contract(a, tmp_path / "contract", anchor)
+
+
+def test_design_variation_maps_to_sampling_temperature() -> None:
+    from qwen3_worker.adapter import design_sampling
+
+    assert design_sampling("balanced") == {"temperature": 0.9, "subtalker_temperature": 0.9}  # model defaults
+    assert design_sampling("similar")["temperature"] < 0.9 < design_sampling("wild")["temperature"]
+    assert design_sampling("unknown") == design_sampling("balanced")

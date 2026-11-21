@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -91,6 +91,9 @@ class DesignRequest(BaseModel):
     seed: int = 0
     model: str | None = None
     out_dir: str
+    # how far candidates may stray from each other and the description; each engine maps it to its own sampling
+    # ("balanced" = the engine's defaults)
+    variation: Literal["similar", "balanced", "wild"] = "balanced"
 
 
 class DialogueTurn(BaseModel):

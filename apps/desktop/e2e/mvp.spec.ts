@@ -30,11 +30,14 @@ test('design a voice, build a dialogue, render and export (mock engine)', async 
   // Design a voice through the UI
   await page.getByRole('button', { name: 'Voices' }).click()
   await page.getByRole('button', { name: 'Design from description' }).first().click()
+  await expect(page.getByRole('button', { name: /Generate voices/ })).toBeDisabled() // no prompt yet
+  await page.getByLabel('Voice description').fill('A friendly young woman with a warm, bright voice and a quick pace.')
+  await page.getByLabel('Sample line').fill("G'day, and welcome to the show.")
   await page.getByRole('combobox').first().selectOption('mock')
   await page.getByRole('button', { name: /Generate voices/ }).click()
   await expect(page.getByText('Candidate 1')).toBeVisible({ timeout: 60_000 })
   await page.getByRole('button', { name: 'Save this voice' }).first().click()
-  await page.getByPlaceholder('e.g. Aussie host — Mia').fill('Mia')
+  await page.getByRole('dialog').getByLabel('Name').fill('Mia')
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Voice Library')).toBeVisible()
   await expect(page.getByText('Mia', { exact: true })).toBeVisible()

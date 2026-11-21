@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage, fileUrl } from '../../api/client'
-import { useEngines, useJob, jobError } from '../../api/queries'
+import { useEngines, useJob, useSettings, jobError } from '../../api/queries'
 import { useShowMock } from '../../api/useShowMock'
 import type { DesignCandidate, Voice } from '../../api/types'
 import { Icon } from '../../components/icons'
@@ -9,39 +9,28 @@ import { Button, Chip, Dialog, ErrorBox, Field, Input, Progress, Select, Textare
 import { Waveform } from '../../components/Waveform'
 import { toast, useUi } from '../../stores/ui'
 import { ACCENTS } from './VoiceLibrary'
+import { EXAMPLES, QUICK_ADD, hasPhrase, namesSomeone, togglePhrase } from './designPrompt'
 
-const ATTRS: Record<string, string[]> = {
-  Gender: ['man', 'woman', 'gender-neutral person'],
-  Age: ['in their twenties', 'in their thirties', 'in their forties', 'in their fifties', 'in their sixties', 'elderly'],
-  Accent: ['Australian', 'British', 'American', 'Irish', 'Scottish', 'New Zealand', 'South African'],
-  Energy: ['calm', 'warm', 'upbeat', 'energetic', 'authoritative', 'laid-back'],
-  Texture: ['clear', 'deep', 'gravelly', 'breathy', 'bright', 'smooth', 'husky'],
-  Pace: ['slow, deliberate pace', 'natural conversational pace', 'quick pace']
-}
-
-function compose(sel: Record<string, string>, extra: string): string {
-  const who = [sel.Accent, sel.Gender ?? 'person', sel.Age].filter(Boolean).join(' ')
-  const traits = [sel.Energy, sel.Texture].filter(Boolean).join(', ')
-  let s = `A ${who}`
-  if (traits) s += `, ${traits} voice`
-  if (sel.Pace) s += `, ${sel.Pace}`
-  if (sel.Accent) s += `, speaking with a natural ${sel.Accent} English accent`
-  s += '.'
-  if (extra.trim()) s += ' ' + extra.trim()
-  return s
-}
+type Variation = 'similar' | 'balanced' | 'wild'
+const VARIATIONS: { value: Variation; label: string }[] = [
+  { value: 'similar', label: 'Similar (close to the description)' },
+  { value: 'balanced', label: 'Balanced' },
+  { value: 'wild', label: 'Wild (more unusual, less predictable)' }
+]
 
 export default function DesignStudio() {
   const navigate = useUi((s) => s.navigate)
   const qc = useQueryClient()
   const engines = useEngines()
+  const settings = useSettings()
   const designEngines = (engines.data ?? []).filter((e) => e.capabilities?.design && e.kind !== 'mock')
   const mockEngine = (engines.data ?? []).find((e) => e.kind === 'mock')
   const showMock = useShowMock()
   const options = showMock && mockEngine ? [...designEngines, mockEngine] : designEngines
-  const [sel, setSel] = useState<Record<string, string>>({ Accent: 'Australian' })
-  const [extra, setExtra] = useState('')
-  const [custom, setCustom] = useState<string | null>(null)
+  const [prompt, setPrompt] = useState('')
+  const [line, setLine] = useState('')
+  const [variation, setVariation] = useState<Variation>('balanced')
+  const [showHelpers, setShowHelpers] = useState(false)
   const [engine, setEngine] = useState('')
   const [n, setN] = useState(3)
   const [jobId, setJobId] = useState<string | null>(null)
@@ -49,14 +38,20 @@ export default function DesignStudio() {
   const [meta, setMeta] = useState({ name: '', accent: 'en-AU', tags: '' })
   const [saving, setSaving] = useState(false)
   const job = useJob(jobId)
-  const description = custom ?? compose(sel, extra)
   const engineId = engine || options.find((e) => e.status === 'available' || e.status === 'running')?.id || options[0]?.id || ''
   const running = job.data && (job.data.status === 'queued' || job.data.status === 'running')
   const candidates = (job.data?.status === 'done' ? (job.data.result?.candidates as DesignCandidate[]) : []) ?? []
+  const defaultLine = (settings.data?.audition_text as string | undefined) ?? ''
 
   const generate = async (): Promise<void> => {
     try {
-      const r = await api.post<{ job_id: string }>('/voices/design', { description, engine: engineId, n })
+      const r = await api.post<{ job_id: string }>('/voices/design', {
+        description: prompt.trim(),
+        engine: engineId,
+        n,
+        variation,
+        text: line.trim() || undefined
+      })
       setJobId(r.job_id)
     } catch (e) {
       toast.error('Could not start design', errorMessage(e))
@@ -93,50 +88,84 @@ export default function DesignStudio() {
           <h1 className="text-lg font-semibold">Design a voice</h1>
         </div>
         <div className="rounded-lg border border-border bg-surface p-4 flex flex-col gap-4">
-          {Object.entries(ATTRS).map(([group, vals]) => (
-            <div key={group} className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs text-muted w-16">{group}</span>
-              {vals.map((v) => (
-                <Chip
-                  key={v}
-                  active={sel[group] === v}
-                  onClick={() => {
-                    setCustom(null)
-                    setSel((s) => {
-                      const next = { ...s }
-                      if (next[group] === v) delete next[group]
-                      else next[group] = v
-                      return next
-                    })
-                  }}
-                >
-                  {v}
-                </Chip>
+          <Field
+            label="Describe the voice"
+            hint="Describe how it sounds: age, pitch, texture, mood, pace and accent. Engines respond to qualities, not names."
+          >
+            <Textarea
+              rows={4}
+              autoFocus
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="e.g. An enormous ancient man with a very deep, slow, booming voice, gravelly and resonant, speaking with weary authority."
+              aria-label="Voice description"
+            />
+          </Field>
+          {namesSomeone(prompt) && (
+            <div className="text-xs text-warning -mt-2">
+              Voice engines don't know specific people or characters, and Podsmith doesn't imitate real people. Describe the
+              qualities you're after instead, e.g. “elderly man, warm baritone, slow and reverent”.
+            </div>
+          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-muted">Examples:</span>
+            {EXAMPLES.map((ex) => (
+              <Chip
+                key={ex.label}
+                onClick={() => {
+                  setPrompt(ex.prompt)
+                  setLine(ex.line)
+                }}
+              >
+                {ex.label}
+              </Chip>
+            ))}
+            <div className="flex-1" />
+            <Button size="sm" variant="ghost" onClick={() => setShowHelpers((v) => !v)}>
+              {showHelpers ? 'Hide quick add' : 'Quick add…'}
+            </Button>
+          </div>
+          {showHelpers && (
+            <div className="flex flex-col gap-2 rounded-md border border-border/60 p-3">
+              <div className="text-xs text-faint">Click to add a phrase to your description; click again to take it out.</div>
+              {Object.entries(QUICK_ADD).map(([group, phrases]) => (
+                <div key={group} className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs text-muted w-16">{group}</span>
+                  {phrases.map((p) => (
+                    <Chip key={p} active={hasPhrase(prompt, p)} onClick={() => setPrompt(togglePhrase(prompt, p))}>
+                      {p}
+                    </Chip>
+                  ))}
+                </div>
               ))}
             </div>
-          ))}
-          <Field label="Extra details (optional)">
-            <Input value={extra} onChange={(e) => { setCustom(null); setExtra(e.target.value) }} placeholder="e.g. sounds like a friendly radio host from Brisbane, slight smile in the voice" />
+          )}
+          <Field label="Sample line" hint="What the candidates say. Write something in character: delivery follows the words.">
+            <Input value={line} onChange={(e) => setLine(e.target.value)} placeholder={defaultLine || 'Leave empty for the default audition line'} aria-label="Sample line" />
           </Field>
-          <Field label="Description sent to the engine" hint="Be concrete: accent, age, energy and texture work best. You can edit this directly.">
-            <Textarea rows={3} value={description} onChange={(e) => setCustom(e.target.value)} />
-          </Field>
-          <div className="flex items-end gap-3">
-            <Field label="Engine" className="w-64">
+          <div className="flex items-end gap-3 flex-wrap">
+            <Field label="Engine" className="w-56">
               <Select
                 value={engineId}
                 onChange={setEngine}
                 options={options.map((e) => ({ value: e.id, label: e.name + (e.status === 'not_installed' ? ' (not installed)' : ''), disabled: !(e.status === 'available' || e.status === 'running') }))}
               />
             </Field>
-            <Field label="Candidates" className="w-28">
+            <Field label="Variation" className="w-64" hint="How different the candidates may be">
+              <Select value={variation} onChange={(v) => setVariation(v as Variation)} options={VARIATIONS} />
+            </Field>
+            <Field label="Candidates" className="w-24">
               <Select value={String(n)} onChange={(v) => setN(Number(v))} options={[1, 2, 3, 4, 5, 6].map((x) => ({ value: String(x), label: String(x) }))} />
             </Field>
             <div className="flex-1" />
-            <Button variant="primary" icon={<Icon.Sparkle size={14} />} loading={Boolean(running)} disabled={!engineId || description.length < 8} onClick={() => void generate()}>
+            <Button variant="primary" icon={<Icon.Sparkle size={14} />} loading={Boolean(running)} disabled={!engineId || prompt.trim().length < 8} onClick={() => void generate()}>
               {candidates.length ? 'Generate again' : 'Generate voices'}
             </Button>
           </div>
+          <p className="text-xs text-faint">
+            Each engine designs realistic human voices: big character changes come from age, pitch, texture, mood and pace, plus a sample line in character.
+            Try both engines on the same description; they interpret it differently.
+          </p>
           {options.length === 0 && engines.data && (
             <div className="text-sm text-warning">Install Qwen3-TTS or VoxCPM2 (Settings → Engines) to design voices.</div>
           )}
@@ -161,7 +190,7 @@ export default function DesignStudio() {
                   icon={<Icon.Check size={13} />}
                   onClick={() => {
                     setSaveIdx(c.index)
-                    const acc = ACCENTS.find((a) => sel.Accent && a.label === sel.Accent)
+                    const acc = ACCENTS.find((a) => hasPhrase(prompt, a.label))
                     setMeta((m) => ({ ...m, accent: acc?.value ?? m.accent }))
                   }}
                 >
@@ -188,13 +217,13 @@ export default function DesignStudio() {
       >
         <div className="flex flex-col gap-3">
           <Field label="Name">
-            <Input autoFocus value={meta.name} onChange={(e) => setMeta({ ...meta, name: e.target.value })} placeholder="e.g. Aussie host — Mia" />
+            <Input autoFocus value={meta.name} onChange={(e) => setMeta({ ...meta, name: e.target.value })} placeholder="e.g. Ancient giant — Brannoch" />
           </Field>
           <Field label="Accent">
             <Select value={meta.accent} onChange={(v) => setMeta({ ...meta, accent: v })} options={ACCENTS} />
           </Field>
           <Field label="Tags">
-            <Input value={meta.tags} onChange={(e) => setMeta({ ...meta, tags: e.target.value })} placeholder="host, warm" />
+            <Input value={meta.tags} onChange={(e) => setMeta({ ...meta, tags: e.target.value })} placeholder="fantasy, villain" />
           </Field>
         </div>
       </Dialog>

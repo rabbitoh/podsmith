@@ -65,6 +65,16 @@ MANIFEST = EngineManifest(
 )
 
 
+# VoiceDesign defaults (generation_config.json): temperature 0.9, top_p 1.0 for both talker and sub-talker
+DESIGN_TEMPERATURE = {"similar": 0.75, "balanced": 0.9, "wild": 1.1}
+
+
+def design_sampling(variation: str) -> dict[str, float]:
+    """generate_voice_design kwargs for a DesignRequest.variation (higher temperature = more varied candidates)."""
+    t = DESIGN_TEMPERATURE.get(variation, DESIGN_TEMPERATURE["balanced"])
+    return {"temperature": t, "subtalker_temperature": t}
+
+
 def _seed(seed: int) -> None:
     import torch
 
@@ -203,7 +213,8 @@ class Qwen3Adapter(EngineAdapter):
             seed = req.seed + i
             _seed(seed)
             wavs, sr = tts.generate_voice_design(text=req.text, instruct=req.description, language="English",
-                                                 max_new_tokens=self._max_tokens([req.text]))
+                                                 max_new_tokens=self._max_tokens([req.text]),
+                                                 **design_sampling(req.variation))
             path = out_dir / f"candidate_{i + 1}.wav"
             dur = write_wav(path, to_numpy(wavs[0]), sr)
             results.append(SynthResult(out_path=str(path), sample_rate=sr, duration_ms=dur,

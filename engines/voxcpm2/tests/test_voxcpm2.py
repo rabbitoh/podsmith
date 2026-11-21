@@ -32,3 +32,11 @@ def test_design_and_expressive_clone(tmp_path: Path) -> None:
                                     delivery=Delivery(emotion="excited", intensity=0.9), out_path=str(out)))
     assert res.sample_rate == 48000 and res.duration_ms > 800
     run_contract(a, tmp_path / "contract", anchor)
+
+
+def test_design_variation_maps_to_guidance() -> None:
+    from voxcpm2_worker.adapter import design_cfg
+
+    assert design_cfg("balanced") == 2.0  # unchanged default
+    assert design_cfg("similar") > 2.0 > design_cfg("wild")
+    assert design_cfg("unknown") == 2.0

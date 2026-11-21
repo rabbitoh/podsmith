@@ -101,6 +101,9 @@ def discard_draft(draft_id: str) -> dict[str, Any]:
     return ok()
 
 
+DESIGN_VARIATIONS = ("similar", "balanced", "wild")
+
+
 @router.post("/design")
 def design(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     s = services()
@@ -110,7 +113,14 @@ def design(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     engine = body.get("engine") or "qwen3"
     if not s.registry.available(engine):
         raise PodsmithError("ENGINE_NOT_INSTALLED", f"Engine '{engine}' is not installed", 409)
-    payload = {"description": description, "engine": engine, "n": int(body.get("n", 3)), "text": body.get("text")}
+    variation = body.get("variation") or "balanced"
+    if variation not in DESIGN_VARIATIONS:
+        raise PodsmithError("VALIDATION_ERROR", f"variation must be one of {', '.join(DESIGN_VARIATIONS)}", 422)
+    text = (body.get("text") or "").strip() or None  # the sample line candidates speak (default: audition text)
+    if text and len(text) > 400:
+        raise PodsmithError("VALIDATION_ERROR", "Keep the sample line under 400 characters", 422)
+    payload = {"description": description, "engine": engine, "n": int(body.get("n", 3)), "text": text,
+               "variation": variation}
     if body.get("seed") is not None:
         payload["seed"] = int(body["seed"])
     job_id = queue.enqueue("design_voice", payload, priority=2, engine=engine)

@@ -84,6 +84,15 @@ def _seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+# classifier-free guidance for voice design: stronger guidance keeps candidates close to the description and to
+# each other; 2.0 was the previous fixed value
+DESIGN_CFG = {"similar": 3.0, "balanced": 2.0, "wild": 1.6}
+
+
+def design_cfg(variation: str) -> float:
+    return DESIGN_CFG.get(variation, DESIGN_CFG["balanced"])
+
+
 class VoxCPM2Adapter(EngineAdapter):
     def __init__(self) -> None:
         super().__init__(MANIFEST)
@@ -162,7 +171,7 @@ class VoxCPM2Adapter(EngineAdapter):
         for i in range(req.n):
             seed = req.seed + i
             _seed(seed)
-            wav = m.generate(text=f"({desc}){req.text}", cfg_value=2.0, inference_timesteps=10)
+            wav = m.generate(text=f"({desc}){req.text}", cfg_value=design_cfg(req.variation), inference_timesteps=10)
             sr = int(m.tts_model.sample_rate)
             path = out_dir / f"candidate_{i + 1}.wav"
             dur = write_wav(path, to_numpy(wav), sr)

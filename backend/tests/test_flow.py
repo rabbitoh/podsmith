@@ -206,3 +206,20 @@ def test_crash_resume_requeues_running_jobs(api: Api) -> None:
     assert queue.resume_interrupted() >= 1
     done = api.wait_job(job_id, timeout=120)
     assert done["status"] in ("done", "failed")
+
+
+def test_design_uses_sample_line_and_variation(api: Api) -> None:
+    line = "By the old oak, I swear the river remembers every name."
+    job = api.post("/voices/design", {"description": "An ancient, slow, deep and resonant storyteller voice",
+                                      "engine": "mock", "n": 2, "text": line, "variation": "wild"})
+    done = api.wait_job(job["job_id"])
+    assert done["status"] == "done", done
+    assert done["result"]["text"] == line  # candidates speak the user's line, not the default audition text
+    from podsmith.jobs import queue
+
+    assert queue.get(job["job_id"])["payload"]["variation"] == "wild"
+    sidecar = Path(done["result"]["candidates"][0]["path"]).with_name("candidate_1.wav.mock.json")  # raw engine output
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["text"] == line
+    bad = api.raw("POST", "/voices/design", json={"description": "A calm narrator voice", "engine": "mock",
+                                                  "variation": "chaotic"})
+    assert bad.status_code == 422

@@ -183,7 +183,8 @@ def design_voice(ctx: JobContext) -> dict[str, Any]:
     base_seed = int(ctx.payload.get("seed", np.random.default_rng().integers(1, 2**31 - 1)))
     ctx.progress(0.3, f"Designing {n} candidate voice{'s' if n > 1 else ''}…")
     results = client.design(DesignRequest(description=ctx.payload["description"], text=text, n=n, seed=base_seed,
-                                          out_dir=str(out_dir), model=design_model))
+                                          out_dir=str(out_dir), model=design_model,
+                                          variation=ctx.payload.get("variation") or "balanced"))
     candidates = []
     for i, r in enumerate(results):
         ingested = out_dir / f"cand_{i + 1}_48k.wav"
