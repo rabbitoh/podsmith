@@ -66,6 +66,29 @@ export function uvExe(): string {
   return cachedUv
 }
 
+/** Run `uv sync` without blocking the main process; uv's progress lines go to `onLine`. */
+export function runSync(uv: string, args: string[], env: NodeJS.ProcessEnv, onLine: (line: string) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(uv, args, { env, windowsHide: true })
+    const tail: string[] = []
+    const feed = (chunk: Buffer): void => {
+      for (const raw of chunk.toString('utf-8').split(/\r?\n|\r/)) {
+        const line = raw.trim()
+        if (!line) continue
+        tail.push(line)
+        if (tail.length > 30) tail.shift()
+        onLine(line.slice(0, 120))
+      }
+    }
+    child.stdout?.on('data', feed)
+    child.stderr?.on('data', feed) // uv reports progress on stderr
+    child.on('error', (err) => reject(new Error(`Could not run uv: ${err.message}`)))
+    child.on('exit', (code) =>
+      code === 0 ? resolve() : reject(new Error(`Python environment setup failed (uv exit ${code}):\n${tail.join('\n')}`))
+    )
+  })
+}
+
 export class BackendProcess {
   private child: ChildProcess | null = null
   info: BackendInfo | null = null
@@ -103,13 +126,11 @@ export class BackendProcess {
     const uv = uvExe()
 
     if (app.isPackaged) {
+      // async: a first-launch sync downloads Python and wheels for minutes and must not freeze the window
       opts.onStatus?.('Preparing Python environment (first launch can take a few minutes)…')
-      const sync = spawnSync(uv, ['sync', '--project', backendDir, '--python', '3.12', '--frozen', '--no-dev'], {
-        env,
-        windowsHide: true,
-        encoding: 'utf-8'
-      })
-      if (sync.status !== 0) throw new Error(`Python environment setup failed:\n${(sync.stderr || '').slice(-1500)}`)
+      await runSync(uv, ['sync', '--project', backendDir, '--python', '3.12', '--frozen', '--no-dev'], env, (line) =>
+        opts.onStatus?.(`Preparing Python environment… ${line}`)
+      )
     }
 
     opts.onStatus?.('Starting Podsmith engine…')
