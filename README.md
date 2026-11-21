@@ -12,6 +12,8 @@ recordings stay on your computer.
 - **Production:** background rendering with automatic quality checks, a multi-track timeline, music and SFX with
   ducking, mastering to podcast loudness standards, and exports to MP3/WAV/FLAC/M4A, stems, chapters, subtitles,
   transcripts and social-media audiograms.
+- **Video:** a talking-head video of the episode through your own ComfyUI and LTX-2.3: a portrait per speaker, the
+  camera on whoever is talking, lip-synced in seamless chunks.
 
 **Guides:** [User guide](docs/USER_GUIDE.md) · [Script format](docs/SCRIPT_FORMAT.md) · [Changelog](CHANGELOG.md)
 
@@ -84,6 +86,15 @@ All engines and models are licensed for commercial use. Install more engines any
   default host `http://127.0.0.1:11434`.
 - Large local models compete with the speech engines for GPU memory; render audio and write scripts at different
   times, or use Claude.
+
+**Video: ComfyUI not reachable, or models missing**
+- Start ComfyUI and check the address in the **Video** tab (Comfy Desktop uses port 8000 or 8188).
+- Missing models: open the **LTX-2.3: Image Audio to Video** template in ComfyUI once and let it download them.
+- Out-of-memory errors: close other GPU apps, pick a smaller video size or a shorter chunk length.
+
+**Freeing GPU memory for other apps**
+- **Eject** in the status bar (or **Settings → Engines → GPU memory**) stops Podsmith's speech engines; they reload on
+  the next render. Podsmith also ejects them by itself after 10 idle minutes (adjustable).
 
 **AI writer: Claude errors**
 - Add your Anthropic API key in **Settings → AI script writer**. It's stored encrypted with Windows' own data

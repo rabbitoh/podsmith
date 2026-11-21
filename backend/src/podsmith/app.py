@@ -23,12 +23,24 @@ from .jobs.scheduler import Scheduler
 log = logging.getLogger("podsmith.app")
 
 HANDLER_MODULES = [
-    "install", "selftest", "synthesize", "voices", "mix", "export", "ai", "audition", "scene",
+    "install", "selftest", "synthesize", "voices", "mix", "export", "ai", "audition", "scene", "video",
 ]
 ROUTER_MODULES = [
     "system", "engines", "jobs", "voices", "projects", "lines", "assets", "ai", "export", "audition", "scenes",
+    "video",
 ]
 OPEN_PATHS = {"/api/v1/health"}
+
+
+def _auto_eject_minutes() -> float:
+    return float(seed.get_setting("gpu", {}).get("auto_eject_min") or 0)
+
+
+def _gpu_work_pending() -> bool:
+    from .jobs import queue
+
+    gpu_types = set(queue.lane_types("gpu")) | {"video_render"}
+    return any(j["type"] in gpu_types for j in queue.list_jobs(status="queued,running", limit=500))
 
 
 def _load_handlers() -> None:
@@ -61,7 +73,9 @@ def create_app(cfg: Config, start_scheduler: bool = True) -> FastAPI:
         if start_scheduler:
             services.scheduler = Scheduler(services)
             services.scheduler.start()
+            services.gpu.start_idle_watch(_auto_eject_minutes, _gpu_work_pending)
         yield
+        services.gpu.stop_idle_watch()
         if services.scheduler:
             services.scheduler.stop()
         services.registry.stop_all()

@@ -4,6 +4,7 @@ import { create } from 'zustand'
 export interface GpuSnapshot {
   budget_mb: number
   loaded: { engine: string; model: string; vram_mb: number }[]
+  workers?: string[]
   gpu: { name: string; vram_total_mb: number; vram_used_mb: number; vram_free_mb: number } | null
 }
 

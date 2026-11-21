@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage, fileUrl } from '../../api/client'
-import { useEngines, useJob, jobError } from '../../api/queries'
+import { useEngines, useJob, useSettings, jobError } from '../../api/queries'
 import { useShowMock } from '../../api/useShowMock'
 import type { Engine } from '../../api/types'
 import { Icon } from '../../components/icons'
-import { Badge, Button, Progress, Spinner } from '../../components/ui'
+import { Badge, Button, Progress, Select, Spinner } from '../../components/ui'
 import { usePlayback } from '../../stores/playback'
 import { toast } from '../../stores/ui'
 
@@ -29,10 +29,67 @@ export function EnginesPanel() {
           Installing downloads the environment and model weights (several GB each).
         </p>
       </div>
+      <GpuMemoryCard />
       {engines.isLoading && <Spinner />}
       {engines.data
         ?.filter((e) => e.kind !== 'mock' || showMock)
         .map((e) => <EngineCard key={e.id} engine={e} />)}
+    </div>
+  )
+}
+
+const EJECT_OPTIONS = [0, 5, 10, 30, 60]
+
+/** Free the GPU for other apps (ComfyUI, local LLMs): eject now, or automatically after the engines sit idle. */
+function GpuMemoryCard() {
+  const settings = useSettings()
+  const qc = useQueryClient()
+  const gpu = usePlayback((s) => s.gpu)
+  const minutes = settings.data?.gpu?.auto_eject_min ?? 10
+  const held = (gpu?.workers ?? []).length
+  const save = useMutation({
+    mutationFn: (m: number) => api.put('/settings', { gpu: { auto_eject_min: m } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['settings'] }),
+    onError: (e) => toast.error('Could not save', errorMessage(e))
+  })
+  const eject = useMutation({
+    mutationFn: () => api.post<{ ejected: boolean; busy: boolean } & NonNullable<typeof gpu>>('/engines/eject'),
+    onSuccess: (r) => {
+      usePlayback.getState().setGpu(r)
+      if (r.busy) toast.info('A job is using the GPU', 'Try again when it finishes.')
+      else toast.success('Speech models ejected', 'GPU memory freed.')
+    },
+    onError: (e) => toast.error('Could not eject', errorMessage(e))
+  })
+  return (
+    <div className="rounded-lg border border-border bg-surface p-4 flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <h3 className="font-semibold flex-1">GPU memory</h3>
+        {gpu?.gpu && (
+          <span className="text-xs text-muted">
+            {(gpu.gpu.vram_used_mb / 1024).toFixed(1)} of {(gpu.gpu.vram_total_mb / 1024).toFixed(1)} GB in use
+          </span>
+        )}
+      </div>
+      <p className="text-sm text-muted">
+        Speech models stay loaded between renders so the next line starts quickly. Eject them to give the GPU to ComfyUI or a local
+        AI writer; they load again (10–30 s) the next time you render.
+      </p>
+      <div className="flex items-center gap-3 flex-wrap">
+        <span className="text-sm">Eject when idle for</span>
+        <Select
+          className="w-36"
+          ariaLabel="Eject idle speech models after"
+          value={String(minutes)}
+          onChange={(v) => save.mutate(Number(v))}
+          options={EJECT_OPTIONS.map((m) => ({ value: String(m), label: m === 0 ? 'Never' : `${m} minutes` }))}
+        />
+        <div className="flex-1" />
+        <span className="text-xs text-faint">{held ? `${held} engine${held === 1 ? '' : 's'} running` : 'Nothing loaded'}</span>
+        <Button size="sm" icon={<Icon.Eject size={13} />} loading={eject.isPending} disabled={!held} onClick={() => eject.mutate()}>
+          Eject now
+        </Button>
+      </div>
     </div>
   )
 }

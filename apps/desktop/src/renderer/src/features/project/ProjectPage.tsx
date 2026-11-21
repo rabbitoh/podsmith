@@ -14,13 +14,15 @@ const TimelineTab = lazy(() => import('../timeline/TimelineTab'))
 const MixTab = lazy(() => import('../mixer/MixTab'))
 const ExportTab = lazy(() => import('../export/ExportTab'))
 const AiWriter = lazy(() => import('../ai-writer/AiWriter'))
+const VideoTab = lazy(() => import('../video/VideoTab'))
 
-type Tab = 'script' | 'timeline' | 'mix' | 'export' | 'ai'
+type Tab = 'script' | 'timeline' | 'mix' | 'export' | 'video' | 'ai'
 const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: 'script', label: 'Script', icon: <Icon.List size={14} /> },
   { id: 'timeline', label: 'Timeline', icon: <Icon.Timeline size={14} /> },
   { id: 'mix', label: 'Mix', icon: <Icon.Sliders size={14} /> },
   { id: 'export', label: 'Export', icon: <Icon.Export size={14} /> },
+  { id: 'video', label: 'Video', icon: <Icon.Film size={14} /> },
   { id: 'ai', label: 'AI writer', icon: <Icon.Sparkle size={14} /> }
 ]
 
@@ -137,6 +139,7 @@ export default function ProjectPage({ id, tab }: { id: string; tab: string }) {
           {active === 'timeline' && <TimelineTab pid={id} />}
           {active === 'mix' && <MixTab pid={id} />}
           {active === 'export' && <ExportTab pid={id} />}
+          {active === 'video' && <VideoTab pid={id} />}
           {active === 'ai' && <AiWriter pid={id} onDone={() => { setActive('script'); navigate({ name: 'project', id, tab: 'script' }) }} />}
         </Suspense>
       </div>

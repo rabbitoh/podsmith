@@ -60,3 +60,11 @@ def stop(engine_id: str) -> dict[str, Any]:
 def unload_all() -> dict[str, Any]:
     services().gpu.unload_all()
     return ok()
+
+
+@router.post("/eject")
+def eject() -> dict[str, Any]:
+    """Stop all engine workers so their models and CUDA contexts leave the GPU (they restart when next needed)."""
+    s = services()
+    res = s.gpu.eject()
+    return {**res, **s.gpu.snapshot()}

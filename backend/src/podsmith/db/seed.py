@@ -58,6 +58,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "ollama_model": "", "ollama_host": "http://127.0.0.1:11434",
             "lmstudio_model": "", "lmstudio_url": "http://127.0.0.1:1234/v1",
             "unsloth_model": "", "unsloth_url": "http://127.0.0.1:8888/v1"},
+    "gpu": {"auto_eject_min": 10},  # stop idle speech engines after this many minutes (0 = never)
+    "video": {"comfy_url": "http://127.0.0.1:8188"},
     "default_engine": "qwen3",
     "starter_voices_offered": False,
     "first_run_complete": False,
@@ -80,7 +82,7 @@ def seed() -> None:
 
 
 # Dict settings whose saved value should pick up keys added in later versions (e.g. new LLM providers).
-MERGE_DEFAULTS = ("llm",)
+MERGE_DEFAULTS = ("llm", "gpu", "video")
 
 
 def _with_defaults(key: str, value: Any) -> Any:

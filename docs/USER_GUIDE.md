@@ -164,10 +164,38 @@ The **Export** tab writes the finished episode.
 Exports go to the project's `exports` folder; **Open folder** shows them and **Also copy to folder…** copies them
 somewhere else. The result shows the measured loudness and peak.
 
+## Video (ComfyUI)
+
+The **Video** tab turns an episode into a talking-head video with
+[ComfyUI](https://www.comfy.org) and the LTX-2.3 model. Each speaker gets a portrait; the camera cuts to whoever is
+talking and LTX-2.3 animates that portrait to lip-sync their lines. Long shots are made in chunks of up to ~9 s, and
+each chunk starts from the last frame of the one before, so motion carries on across the joins.
+
+1. **ComfyUI:** start ComfyUI (Comfy Desktop listens on port 8000 or 8188) and enter its address. **Check** confirms
+   it has the LTX-2.3 models and nodes. If anything is missing, open the **LTX-2.3: Image Audio to Video** template in
+   ComfyUI once; it offers to download the models (~43 GB).
+2. **Cast:** add a clear, front-facing portrait for each speaker (photo or illustration, face and shoulders in frame).
+   Optionally describe how each person should look and act; otherwise a podcast-host prompt is used.
+3. **Look:** a scene description shared by everyone, the video size (landscape, vertical or square), the chunk length,
+   the shortest shot (quick interjections stay on the current speaker), and whether a new shot of someone continues
+   from their last frame or restarts from their portrait (less drift on long episodes).
+4. **Render:** try **Only part** (the first 30 s by default) to check the look, then render the whole episode. The
+   estimate improves after the first render, because Podsmith measures your GPU's speed.
+
+On an RTX 4080 SUPER, 1280×704 takes about 11 seconds per second of video, so a 30-minute episode takes ~5½ hours.
+Podsmith's speech models are ejected while the video renders, and ComfyUI is asked to unload LTX-2.3 when it
+finishes. Finished chunks are kept: **Stop** and render again later, or restart Podsmith mid-render, and it picks up
+where it left off. Changing the mix, portraits, prompts or settings starts the chunks again. Videos are saved in the
+project's `exports` folder and listed under **Previous videos**.
+
 ## Settings
 
 - **Engines:** install, remove and self-test engines; see each one's status, measured speed and GPU memory, licence
   and watermark.
+  - **GPU memory:** speech models stay loaded between renders so the next line starts quickly. **Eject now** (or
+    **Eject** in the status bar) stops the speech engines and frees all of their GPU memory for ComfyUI or a local AI
+    writer; they load again (10–30 s) on the next render. **Eject when idle for** does this automatically after 5–60
+    minutes without GPU work (default 10 minutes; **Never** keeps them loaded).
 - **General & audio:** data folder, input device and defaults.
 - **AI script writer:** Claude API key and model; LM Studio address and model; Unsloth Studio address, API key and
   model; or Ollama host and model.
@@ -175,7 +203,7 @@ somewhere else. The result shows the measured loudness and peak.
     your downloaded models and LM Studio loads the one you pick. Use a context length of 32k or more for long episodes.
   - **Unsloth Studio:** load a model in Studio, then create an API key in **Settings → API** (`sk-unsloth-…`) and paste
     it into Podsmith. The address is printed when Studio starts (usually `http://127.0.0.1:8888/v1`).
-  - Podsmith unloads its speech models while a local writer runs. LM Studio and Unsloth Studio keep their model in
+  - Podsmith ejects its speech models while a local writer runs. LM Studio and Unsloth Studio keep their model in
     GPU memory afterwards, so eject it there before rendering audio.
 - **Diagnostics:** logs, GPU information and a debug bundle to attach to bug reports.
 

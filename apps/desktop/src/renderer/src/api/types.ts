@@ -398,6 +398,8 @@ export interface Settings {
     unsloth_model: string
     unsloth_url: string
   }
+  gpu?: { auto_eject_min: number }
+  video?: { comfy_url: string; sec_per_s?: number }
   default_engine: string
   first_run_complete: boolean
   [key: string]: unknown

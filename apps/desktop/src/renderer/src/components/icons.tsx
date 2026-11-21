@@ -206,6 +206,18 @@ export const Icon = {
       <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
     </Svg>
   ),
+  Eject: (p: P) => (
+    <Svg {...p}>
+      <path d="M12 5l7 9H5z" />
+      <path d="M5 19h14" />
+    </Svg>
+  ),
+  Film: (p: P) => (
+    <Svg {...p}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" />
+    </Svg>
+  ),
   Link: (p: P) => (
     <Svg {...p}>
       <path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />

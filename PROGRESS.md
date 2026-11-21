@@ -1,6 +1,6 @@
 # Podsmith progress
 
-## Current phase: release 1 complete (all 12 phases), plus user-requested additions: prompt-first voice design, Maya1 character design engine, per-voice character effects, LM Studio and Unsloth Studio AI writers
+## Current phase: release 1 complete (all 12 phases), plus user-requested additions: prompt-first voice design, Maya1 character design engine, per-voice character effects, LM Studio and Unsloth Studio AI writers, ComfyUI talking-head video, GPU eject
 
 ## Completed phases
 - Phase 0 — Scaffold, toolchain, app shell (2026-11-21)
@@ -45,6 +45,8 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 - [x] Self-test fix: design-only engines pass by designing a usable voice
 - [x] AI writer: LM Studio and Unsloth Studio via one OpenAI-compatible provider (`ai/providers/openai_compat.py`); Unsloth key stored with DPAPI like the Anthropic key; GPU guard covers all local writers (`test_ai_openai_compat.py` 10/10, fake server). Not yet tried against a live server.
 - [x] AI writer cast is editable in place (add, rename, voice, persona, remove) instead of a read-only list that pointed to the Script tab; warns when the format wants more speakers (e2e `ai-cast.spec`)
+- [x] Video tab: talking-head episode video through the user's ComfyUI (LTX-2.3 image+audio→video, graph rebuilt from the official `video_ltx2_3_ia2v` template in `video/ltx.py`); shots cut to the active speaker, 8k+1-frame chunks hand off their next frame, resumable chunk cache, stream-copy concat with the mix (`test_video.py` 8/8 with a fake ComfyUI; e2e `video.spec`). Real GPU runs on ComfyUI 0.44.1 / RTX 4080 SUPER: 1280×704 at ~11 s compute per video second warm; a 2-chunk chained 12 s render joined seamlessly (frames 142–145 continuous, 288 frames, A/V both 12.000 s)
+- [x] GPU eject: `GpuManager.eject()` stops all engine workers (models and CUDA contexts), refuses while a job holds the GPU; status-bar Eject, Settings → Engines → GPU memory, auto-eject after N idle minutes (default 10); video renders and local AI writers eject first
 
 ## Task log (Phase 12, complete)
 - [x] Audiogram MP4 export with aspect presets and a time range; Social clip preset
@@ -103,6 +105,9 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 - 2026-11-21 — **Out-of-order work:** parts of Phase 12 (audiogram export, electron-builder config, first-run wizard FFmpeg install and starter voices) were drafted before Phases 10–11 were complete. They are committed but unverified against Phase 12 acceptance.
 
 - 2026-11-22 — **LM Studio / Unsloth Studio writer: httpx, not the openai SDK.** We use httpx against `/v1/chat/completions` instead of adding the `openai` SDK. Unsloth Studio doesn't document `response_format`, so the provider tries `json_schema`, then `json_object`, then plain prompting (with the schema in the prompt) when the server answers 400/422; output is always pydantic-validated with one retry. Neither app unloads its model after a call (unlike Ollama `keep_alive=0`), so the UI tells the user to eject it before rendering.
+
+- 2026-11-22 — **Video renders drive ComfyUI over its HTTP API instead of a looping ComfyUI workflow.** Chunking, shot cuts, last-frame hand-off, resume and the final mux need state across hundreds of runs, which a single graph can't hold; Podsmith already knows who speaks when. The graph uses VHS Video Combine (not SaveVideo, whose dynamic-combo inputs are awkward in API format) and temp outputs. No Gemma prompt enhancer (it would rewrite the prompt per chunk).
+- 2026-11-22 — **Final video audio is padded/trimmed to the picture length instead of `-shortest`.** `-shortest` cut whole frames when the mix was a fraction of a frame shorter (caught by `test_video`).
 
 ## Pinned versions actually installed
 | Package | Version |
@@ -189,7 +194,9 @@ GPU test suites (`pytest -m gpu`): Qwen3 1/1, VoxCPM2 1/1, Chatterbox 1/1 (after
 - Before running GPU work, check `nvidia-smi`: other apps (ComfyUI) can hold most of the card.
 - Per-phase listening packs for phases 5–9 were never made; the Phase 12 pack and the GPU checks cover the same engines on the release build. VRAM/RTF per engine are now in the Engine status table.
 - Needs a manual check (not automated): microphone recording and the A/B cleanup preview in the clone wizard; timeline drag/trim by mouse; the AI writer against a live provider (no Anthropic key here; Ollama not installed; LM Studio and Unsloth Studio not running during the 2026-11-22 session).
-- Idle engine workers keep their CUDA contexts (~0.5–1 GB each) after their models unload, so whole-card VRAM creeps up as more engines are used in one session. Possible follow-up: stop idle workers instead of only unloading models.
+- Idle engine workers keep their CUDA contexts (~0.5–1 GB each) after their models unload. Mitigated 2026-11-22: Eject and the idle auto-eject stop the workers; LRU eviction during a render still only unloads models.
+- Video: long-episode drift from chaining last frames is untested beyond 2 chunks (the "Restart from the portrait" option exists for it); lip-sync quality with illustrated or non-frontal portraits is untested; ComfyUI's temp folder holds the chunk files until ComfyUI restarts; the start-image and audio uploads overwrite `podsmith_video_*.{png,wav}` in ComfyUI's input folder.
+- The e2e perf test fails (scroll p95 ~84 ms) when ComfyUI is holding ~13 GB of VRAM; it passes (18.7 ms) once ComfyUI frees it. Run e2e with the GPU free.
 - MOSS self-test on a 5.4 s scene ran at RTF 7.7 in the installed app: fixed overhead dominates short scenes, and the codec's GPU visit wasn't counted (fixed in `e9729bb`, not yet re-measured in an installed build).
 - The installer isn't code-signed (SmartScreen warns); Windows 10 is untested; the CI workflow has never run.
 - The user's installed copy (Podsmith 0.1.0, `D:\Podsmith`) has the release build except `e9729bb` (MOSS footprint), which ships in the next build.

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from ...ai import ingest, writer
@@ -32,12 +33,15 @@ def _provider(ctx: JobContext, run: dict[str, Any]) -> Any:
     return writer.make_provider(run["provider"], run["model"], key)
 
 
-def _gpu_guard(ctx: JobContext, run: dict[str, Any]) -> Any:
-    """Local LLMs share the GPU: unload TTS models and hold the GPU for the duration."""
+@contextmanager
+def _gpu_guard(ctx: JobContext, run: dict[str, Any]) -> Iterator[None]:
+    """Local LLMs share the GPU: stop the speech engines (models and CUDA contexts) and hold the GPU meanwhile."""
     if run["provider"] not in writer.LOCAL_PROVIDERS:
-        return nullcontext()
-    ctx.services.gpu.unload_all()
-    return ctx.services.gpu.exclusive()
+        yield
+        return
+    with ctx.services.gpu.exclusive():
+        ctx.services.gpu.eject()
+        yield
 
 
 @handler("ai_outline")

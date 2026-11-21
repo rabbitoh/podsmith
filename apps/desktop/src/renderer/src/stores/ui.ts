@@ -5,7 +5,7 @@ export type Route =
   | { name: 'voices' }
   | { name: 'voice-clone' }
   | { name: 'voice-design' }
-  | { name: 'project'; id: string; tab?: 'script' | 'timeline' | 'mix' | 'export' | 'ai' }
+  | { name: 'project'; id: string; tab?: 'script' | 'timeline' | 'mix' | 'export' | 'video' | 'ai' }
   | { name: 'settings'; tab?: string }
   | { name: 'first-run' }
 

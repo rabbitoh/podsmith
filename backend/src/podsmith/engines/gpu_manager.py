@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from ..events import bus
@@ -79,6 +79,8 @@ class GpuManager:
         self._last_reconcile = float("-inf")
         self._lock = threading.RLock()
         self._exclusive = threading.RLock()
+        self.last_activity = time.monotonic()
+        self._stop_watch = threading.Event()
 
     def estimate_mb(self, engine_id: str, model: str) -> int:
         measured = self.registry.state(engine_id).get("measured", {}).get(model, {})
@@ -100,6 +102,7 @@ class GpuManager:
                 model = self.registry.manifest(engine_id).default_model
             key = (engine_id, model)
             now = time.monotonic()
+            self.last_activity = now
             if key in self.loaded:
                 if now - self._last_reconcile >= RECONCILE_INTERVAL_S:
                     self._reconcile(keep=key)
@@ -171,14 +174,66 @@ class GpuManager:
 
     @contextmanager
     def exclusive(self) -> Iterator[None]:
-        """Hold the GPU for a whole job (GPU lane, or an Ollama call)."""
+        """Hold the GPU for a whole job (GPU lane, a local LLM call, or a ComfyUI video render)."""
         with self._exclusive:
-            yield
+            try:
+                yield
+            finally:
+                self.last_activity = time.monotonic()
+
+    def running_workers(self) -> list[str]:
+        return [e for e, w in list(self.registry.workers.items()) if w.proc.poll() is None]
+
+    def eject(self) -> dict[str, object]:
+        """Free all of Podsmith's VRAM: stop every engine worker (models *and* CUDA contexts go with the process).
+
+        Workers restart on their next use. Does nothing while a job holds the GPU (returns ``busy``)."""
+        if not self._exclusive.acquire(blocking=False):
+            return {"ejected": False, "busy": True, "stopped": []}
+        try:
+            with self._lock:
+                stopped = self.running_workers()
+                for engine_id in stopped:
+                    try:
+                        self.registry.stop(engine_id)
+                    except Exception:
+                        log.exception("stopping %s failed", engine_id)
+                self.loaded.clear()
+                self.last_used.clear()
+                log.info("ejected speech engines: %s", stopped)
+                self._publish()
+            return {"ejected": True, "busy": False, "stopped": stopped}
+        finally:
+            self._exclusive.release()
+
+    def start_idle_watch(self, minutes: Callable[[], float], busy: Callable[[], bool], interval_s: float = 30.0) -> None:
+        """Eject automatically once nothing has used the GPU for ``minutes()`` (0 = never) and no GPU work is queued."""
+
+        def loop() -> None:
+            while not self._stop_watch.wait(interval_s):
+                try:
+                    limit = float(minutes() or 0)
+                    if limit <= 0 or not (self.loaded or self.running_workers()):
+                        continue
+                    if time.monotonic() - self.last_activity < limit * 60 or busy():
+                        continue
+                    res = self.eject()
+                    if res["ejected"]:
+                        bus.publish("gpu.ejected", auto=True, stopped=res["stopped"])
+                except Exception:
+                    log.exception("idle watch failed")
+
+        self._stop_watch.clear()
+        threading.Thread(target=loop, daemon=True, name="gpu-idle-watch").start()
+
+    def stop_idle_watch(self) -> None:
+        self._stop_watch.set()
 
     def snapshot(self) -> dict[str, object]:
         return {
             "budget_mb": self.budget_mb,
             "loaded": [{"engine": k[0], "model": k[1], "vram_mb": v} for k, v in self.loaded.items()],
+            "workers": self.running_workers(),
             "gpu": query_gpu(),
         }
 

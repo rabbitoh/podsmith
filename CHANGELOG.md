@@ -37,6 +37,9 @@ First release.
 - Exports: MP3, WAV (24-bit), FLAC, M4A, stems, chapters, SRT/VTT, transcripts (TXT/MD/DOCX) and 9:16 / 1:1 / 16:9
   audiogram videos with word-by-word captions, for the whole episode or a chosen range (Social clip preset).
 - Project backup and restore (`.podsmith`); deleted items purged after 30 days.
+- Talking-head episode video through ComfyUI and LTX-2.3: a portrait per speaker, cuts to whoever is talking,
+  lip-synced chunks that continue from the previous chunk's last frame, resumable, with the episode mix underneath.
+- Eject speech models from the status bar or Settings to free GPU memory, and automatically after an idle timeout.
 
 ### Performance and robustness
 - Mixing streams in fixed windows: a 2 h 49 min, 1,800-line episode renders, mixes and exports in under 8 minutes on

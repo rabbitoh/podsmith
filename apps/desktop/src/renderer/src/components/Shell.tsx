@@ -1,6 +1,7 @@
-import { lazy, Suspense, type ReactNode } from 'react'
-import { useUi, type Route } from '../stores/ui'
-import { usePlayback } from '../stores/playback'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { api, errorMessage } from '../api/client'
+import { toast, useUi, type Route } from '../stores/ui'
+import { usePlayback, type GpuSnapshot } from '../stores/playback'
 import { useActiveJobs, useHealth } from '../api/queries'
 import { Icon } from './icons'
 import { cx, Spinner } from './ui'
@@ -98,6 +99,33 @@ function CenteredSpinner() {
   )
 }
 
+/** Stop the speech engines so their models leave the GPU (e.g. before using ComfyUI); they restart when needed. */
+function EjectButton() {
+  const [busy, setBusy] = useState(false)
+  return (
+    <button
+      className="flex items-center gap-1 hover:text-text disabled:opacity-50"
+      title="Unload Podsmith's speech models and free their GPU memory. They load again on the next render."
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true)
+        try {
+          const r = await api.post<{ ejected: boolean; busy: boolean } & GpuSnapshot>('/engines/eject')
+          usePlayback.getState().setGpu(r)
+          if (r.busy) toast.info('A job is using the GPU', 'Try again when it finishes.')
+          else toast.success('Speech models ejected', 'GPU memory freed.')
+        } catch (e) {
+          toast.error('Could not eject', errorMessage(e))
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <Icon.Eject size={12} /> Eject
+    </button>
+  )
+}
+
 function StatusBar() {
   const health = useHealth()
   const jobs = useActiveJobs()
@@ -108,6 +136,11 @@ function StatusBar() {
   const running = active.find((j) => j.status === 'running')
   const h = health.data
   const loaded = gpu?.loaded.map((l) => `${l.engine}/${l.model}`).join(', ')
+  const holding = Boolean(gpu?.loaded.length || gpu?.workers?.length)
+  useEffect(() => {
+    // GPU state arrives by websocket on change; fetch it once so a reloaded window knows what's loaded
+    if (!usePlayback.getState().gpu) void api.get<GpuSnapshot>('/gpu').then((g) => usePlayback.getState().setGpu(g)).catch(() => undefined)
+  }, [])
   return (
     <footer className="h-7 shrink-0 border-t border-border bg-surface flex items-center gap-4 px-3 text-[11px] text-muted" role="status">
       <span className="flex items-center gap-1.5">
@@ -122,6 +155,7 @@ function StatusBar() {
       )}
       {h && <span>FFmpeg {h.ffmpeg ? '✓' : '✗'}</span>}
       {loaded && <span className="truncate max-w-[320px]">Loaded: {loaded}</span>}
+      {holding && <EjectButton />}
       <div className="flex-1" />
       <button className={cx('flex items-center gap-1.5 hover:text-text', jobsOpen && 'text-accent')} onClick={() => setJobsOpen(!jobsOpen)}>
         {active.length > 0 ? <Spinner size={11} /> : <Icon.Jobs size={12} />}
