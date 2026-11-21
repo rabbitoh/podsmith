@@ -21,3 +21,8 @@ coverage/
 playwright-report/
 test-results/
 .data-dev/
+
+apps/desktop/build/uv/
+apps/desktop/build/licenses/
+
+*.tsbuildinfo
