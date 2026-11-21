@@ -1,0 +1,10 @@
+{
+  "id": "moss_ttsd",
+  "entry": "moss-ttsd-worker",
+  "kind": "tts",
+  "name": "MOSS-TTSD (experimental)",
+  "licence": "Apache-2.0",
+  "description": "OpenMOSS MOSS-TTSD v1.0 (8B): renders a whole multi-speaker scene in one pass, with natural turn-taking. Experimental: large download, loaded in 8-bit to fit 16 GB cards.",
+  "download_gb": 24,
+  "start_timeout_s": 600
+}
