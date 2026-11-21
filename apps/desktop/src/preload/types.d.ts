@@ -22,6 +22,7 @@ export interface PodsmithBridge {
   chooseFolder: (title: string) => Promise<string | null>
   reveal: (path: string) => Promise<boolean>
   openPath: (path: string) => Promise<boolean>
+  installFfmpeg: () => Promise<{ ok: boolean; output: string }>
   secrets: {
     status: () => Promise<{ anthropic: boolean }>
     setAnthropic: (key: string | null) => Promise<{ anthropic: boolean }>

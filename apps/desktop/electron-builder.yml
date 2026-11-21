@@ -1,0 +1,44 @@
+appId: au.podsmith.app
+productName: Podsmith
+copyright: Podsmith
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asar: true
+extraResources:
+  - from: ../../backend
+    to: backend
+    filter:
+      - "**/*"
+      - "!.venv/**"
+      - "!tests/**"
+      - "!**/__pycache__/**"
+      - "!.pytest_cache/**"
+      - "!.ruff_cache/**"
+  - from: ../../engines
+    to: engines
+    filter:
+      - "**/*"
+      - "!**/.venv/**"
+      - "!**/tests/**"
+      - "!**/__pycache__/**"
+      - "!**/.pytest_cache/**"
+  - from: build/uv
+    to: uv
+  - from: build/licenses
+    to: licenses
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Podsmith
+  artifactName: Podsmith-Setup-${version}.${ext}

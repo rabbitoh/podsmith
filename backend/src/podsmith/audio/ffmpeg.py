@@ -64,11 +64,11 @@ def _exe(name: str) -> str:
     return str(sibling) if sibling.exists() else name
 
 
-def run(args: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
+def run(args: list[str], check: bool = True, cwd: str | Path | None = None) -> subprocess.CompletedProcess[str]:
     cmd = [_exe("ffmpeg"), "-hide_banner", "-nostdin", "-y", *args]
     log.debug("ffmpeg %s", " ".join(args))
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          creationflags=creationflags())
+                          creationflags=creationflags(), cwd=str(cwd) if cwd else None)
     if check and proc.returncode != 0:
         tail = "\n".join(proc.stderr.strip().splitlines()[-12:])
         raise PodsmithError("FFMPEG_FAILED", f"FFmpeg failed: {tail}", 500, {"args": args})

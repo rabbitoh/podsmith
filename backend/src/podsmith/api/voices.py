@@ -139,6 +139,14 @@ def save_design(job_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]
     return {"voice": voices.to_api(voices.get_row(v["id"]))}
 
 
+@router.post("/starter")
+def starter(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    engine = body.get("engine") or "qwen3"
+    if not services().registry.available(engine):
+        raise PodsmithError("ENGINE_NOT_INSTALLED", f"Install {engine} first", 409)
+    return {"job_id": queue.enqueue("starter_voices", {"engine": engine}, priority=3, engine=engine)}
+
+
 @router.post("/import")
 async def import_voice(file: UploadFile = File(...)) -> dict[str, Any]:
     s = services()

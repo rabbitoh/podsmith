@@ -80,20 +80,54 @@ def build_cues(words: list[TimedWord], speaker_labels: bool = False) -> list[Cue
         cues.append(Cue(start, end, text, spk))
         cur.clear()
 
-    for w in words:
+    for i, w in enumerate(words):
         if cur and (w.speaker != cur[-1].speaker or w.start_ms - cur[-1].end_ms > 1200):
             flush()
         candidate = " ".join(x.word for x in cur + [w])
         if cur and (len(candidate) > MAX_ROW * MAX_ROWS or w.end_ms - cur[0].start_ms > MAX_CUE_MS):
-            flush()
+            # avoid a 1-2 word orphan cue: if the sentence ends within 2 words, carry 2 words forward
+            remaining = 0
+            for nxt in words[i:]:
+                if nxt.speaker != w.speaker:
+                    break
+                remaining += 1
+                if nxt.word.endswith((".", "?", "!")):
+                    break
+            if remaining <= 2 and len(cur) > 4:
+                carry = cur[-2:]
+                del cur[-2:]
+                flush()
+                cur.extend(carry)
+            else:
+                flush()
         cur.append(w)
         if w.word.endswith((".", "?", "!")) and len(" ".join(x.word for x in cur)) > MAX_ROW * 0.8:
             flush()
     flush()
+    cues = _merge_orphans(cues, speaker_labels)
     for a, b in zip(cues, cues[1:], strict=False):
         if a.end_ms > b.start_ms:
             a.end_ms = max(a.start_ms + 200, b.start_ms - 1)
     return cues
+
+
+def _merge_orphans(cues: list[Cue], speaker_labels: bool) -> list[Cue]:
+    """Fold 1-2 word cues into the previous cue of the same speaker when it still fits on screen."""
+    out: list[Cue] = []
+    for c in cues:
+        body = c.text.split("] ", 1)[1] if speaker_labels and c.text.startswith("[") else c.text
+        prev = out[-1] if out else None
+        if prev and prev.speaker == c.speaker and len(body.split()) <= 2:
+            prev_body = prev.text.split("] ", 1)[1] if speaker_labels and prev.text.startswith("[") else prev.text
+            merged = (prev_body.replace("\n", " ") + " " + body).strip()
+            wrapped = _wrap(merged)
+            fits = len(merged) <= MAX_ROW or ("\n" in wrapped and all(len(r) <= MAX_ROW + 6 for r in wrapped.split("\n")))
+            if fits and c.end_ms - prev.start_ms <= MAX_CUE_MS + 1500:
+                prev.text = (f"[{prev.speaker}] " if speaker_labels and prev.speaker else "") + wrapped
+                prev.end_ms = c.end_ms
+                continue
+        out.append(c)
+    return out
 
 
 def _wrap(text: str) -> str:

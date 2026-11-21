@@ -188,7 +188,10 @@ class Registry:
         self.set_state(engine_id, installing=True, error=None, status=None)
         try:
             progress(0.02, "Creating Python environment (this can take several minutes)…")
-            self._run_logged(self._uv("sync", "--project", str(e.dir), "--python", "3.12"), engine_id, log_path)
+            sync = ["sync", "--project", str(e.dir), "--python", "3.12"]
+            if self.cfg.envs_in_data_dir and (e.dir / "uv.lock").exists():
+                sync += ["--frozen", "--no-dev"]  # packaged app: never rewrite the bundled lockfile
+            self._run_logged(self._uv(*sync), engine_id, log_path)
             progress(0.45, "Reading engine manifest…")
             manifest = self.fetch_manifest(engine_id)
             progress(0.5, "Downloading model weights…")

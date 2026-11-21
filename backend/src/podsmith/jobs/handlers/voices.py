@@ -7,7 +7,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from podsmith_engine_sdk.protocol import DenoiseRequest, DesignRequest, SeparateRequest, SynthRequest, TranscribeRequest
+from podsmith_engine_sdk.protocol import (
+    DenoiseRequest,
+    DesignRequest,
+    SeparateRequest,
+    SynthRequest,
+    TranscribeRequest,
+)
 
 from ... import files
 from ...audio import ffmpeg
@@ -202,6 +208,48 @@ def preview(ctx: JobContext) -> dict[str, Any]:
                           check=ctx.check_cancelled)
     voices.set_preview(v["id"], out)
     return {"voice_id": v["id"], "url": files.url_for(out), "warnings": res["warnings"], "engine": engine_id}
+
+
+STARTER_VOICES = [
+    ("Aussie host — Mia", "en-AU", "A warm, friendly Australian woman in her thirties with a clear, relaxed voice and a natural "
+     "conversational pace, speaking with a natural Australian English accent."),
+    ("Aussie host — Jack", "en-AU", "An easy-going Australian man in his late thirties with a slightly gravelly, warm voice and a "
+     "laid-back pace, speaking with a natural broad Australian English accent."),
+    ("British narrator — Eleanor", "en-GB", "A composed British woman in her forties with a smooth, articulate voice and a measured "
+     "pace, speaking with a natural Southern British English accent."),
+    ("American guest — Marcus", "en-US", "An energetic American man in his thirties with a bright, confident voice and a quick pace, "
+     "speaking with a natural General American accent."),
+]
+
+
+@handler("starter_voices")
+def starter_voices(ctx: JobContext) -> dict[str, Any]:
+    """First-run helper: design four starter voices and save candidate 1 of each."""
+    s = ctx.services
+    engine_id = ctx.payload.get("engine", "qwen3")
+    manifest = s.registry.manifest(engine_id)
+    design_model = next((m.id for m in manifest.models if m.role == "design"), manifest.default_model)
+    client = s.gpu.ensure(engine_id, design_model)
+    text = seed.get_setting("audition_text")
+    created = []
+    for i, (name, accent, desc) in enumerate(STARTER_VOICES):
+        ctx.check_cancelled()
+        ctx.progress(i / len(STARTER_VOICES), f"Designing {name}…")
+        out_dir = s.cfg.sub("cache", "designs", f"{ctx.id}-{i}")
+        res = client.design(DesignRequest(description=desc, text=text, n=1, seed=4242 + i, out_dir=str(out_dir), model=design_model))
+        ingested = out_dir / "starter_48k.wav"
+        aio.ingest(res[0].out_path, ingested)
+        audio, sr = aio.read(ingested)
+        audio, _, _ = aio.trim_silence(audio, sr, 60)
+        audio, _ = level_to(audio, sr, -20.0, 12.0)
+        aio.write(ingested, aio.fade(audio, sr, 5, 20))
+        v = voices.create(s.cfg.data_dir, name=name, kind="designed", anchor_src=ingested, anchor_transcript=text,
+                          default_engine=seed.get_setting("default_engine", engine_id), consent_source="designed",
+                          description=desc, accent=accent, tags=["starter"], design_engine=engine_id, design_seed=4242 + i)
+        voices.set_preview(v["id"], Path(v["anchor_path"]))
+        created.append(v["id"])
+    seed.put_settings({"starter_voices_offered": True})
+    return {"voices": created}
 
 
 def design_candidate_path(s: Any, job: dict[str, Any], index: int) -> Path:

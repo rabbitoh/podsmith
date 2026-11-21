@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, session } from 'electron'
 import { join, resolve, sep } from 'node:path'
+import { spawn } from 'node:child_process'
 import { BackendProcess, type BackendInfo } from './backend-process'
 import { getSecret, hasSecret, setSecret } from './secrets'
 import { loadConfig, saveConfig } from './app-config'
@@ -125,6 +126,17 @@ function registerIpc(): void {
     if (!insideDataDir(p)) return false
     await shell.openPath(p)
     return true
+  })
+  ipcMain.handle('system:installFfmpeg', async () => {
+    // User-initiated from the first-run wizard: winget per-user install of the shared FFmpeg build.
+    return await new Promise<{ ok: boolean; output: string }>((resolveP) => {
+      const child = spawn('winget', ['install', '--id', 'Gyan.FFmpeg.Shared', '-e', '--accept-source-agreements', '--accept-package-agreements', '--silent'], { windowsHide: true })
+      let output = ''
+      child.stdout.on('data', (d: Buffer) => (output += d.toString()))
+      child.stderr.on('data', (d: Buffer) => (output += d.toString()))
+      child.on('error', (err) => resolveP({ ok: false, output: err.message }))
+      child.on('exit', (code) => resolveP({ ok: code === 0, output: output.slice(-2000) }))
+    })
   })
   ipcMain.handle('secrets:status', () => ({ anthropic: hasSecret('anthropic') }))
   ipcMain.handle('secrets:setAnthropic', async (_e, key: string | null) => {
