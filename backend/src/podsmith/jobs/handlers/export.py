@@ -15,6 +15,7 @@ from ...audio.mixer import mix_project
 from ...db import database
 from ...db import seed as settings
 from ...db.database import dumps, now_iso
+from ...errors import PodsmithError
 from ...script import importers
 from ...util.ids import new_id
 from ...util.paths import safe_filename
@@ -73,6 +74,21 @@ def transcript_entries(pid: str) -> list[dict[str, Any]]:
     return out
 
 
+MIN_RANGE_MS = 1000
+
+
+def clip_range(raw: Any, duration_ms: int) -> tuple[int, int]:
+    """Validate an export range [start, end] in ms against the episode length (clamping the end)."""
+    try:
+        start, end = (int(raw[0]), int(raw[1]))
+    except (TypeError, ValueError, IndexError) as e:
+        raise PodsmithError("BAD_RANGE", "The export range must be a start and an end time", 400) from e
+    start, end = max(0, start), min(end, duration_ms)
+    if end - start < MIN_RANGE_MS:
+        raise PodsmithError("BAD_RANGE", "The export range must be at least 1 second and inside the episode", 400)
+    return start, end
+
+
 def job_stamp(job: dict[str, Any]) -> str:
     """Local-time folder stamp from the job's creation time, so a resumed job reuses the same folder."""
     try:
@@ -106,7 +122,7 @@ def export(ctx: JobContext) -> dict[str, Any]:
     base = safe_filename(opts.get("filename") or p["name"], "episode")
     out_dir = projects.project_dir(s.cfg.data_dir, pid, "exports", f"{job_stamp(ctx.job)}-{base}-{ctx.id[-6:]}")
     clear_dir(out_dir)  # a job resumed after a crash starts its own folder over instead of leaving a partial one
-    range_ms = tuple(opts["range_ms"]) if opts.get("range_ms") else None
+    range_ms = clip_range(opts.get("range_ms"), projects.layout(pid)[0].duration_ms) if opts.get("range_ms") else None
     meta = {"title": p["name"], "show": p["settings"].get("show_name"), "artist": p["settings"].get("author"),
             "episode": p["settings"].get("episode_number"), "year": time.strftime("%Y"),
             **(opts.get("metadata") or {})}

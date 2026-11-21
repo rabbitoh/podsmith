@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage, fileUrl } from '../../api/client'
-import { useProject } from '../../api/hooks'
+import { useProject, useTimeline } from '../../api/hooks'
 import { useJob, useSettings, jobError } from '../../api/queries'
 import type { ExportPreset } from '../../api/types'
 import { Icon } from '../../components/icons'
@@ -9,6 +9,7 @@ import { Badge, Button, Chip, ErrorBox, Field, Input, Progress, Section, Select 
 import { Waveform } from '../../components/Waveform'
 import { toast } from '../../stores/ui'
 import { flushScript } from '../project/useScript'
+import { formatTime, rangeFrom } from './range'
 
 interface Output {
   kind: string
@@ -19,22 +20,18 @@ interface Output {
 }
 
 const FORMATS = ['mp3', 'wav', 'flac', 'm4a']
+const BASE_OPTS: ExportPreset = { label: '', formats: ['mp3'], mp3_kbps: 192, chapters: true, subtitles: [], transcript: [], stems: false, mono: false, audiogram: null }
 
 export default function ExportTab({ pid }: { pid: string }) {
   const settings = useSettings()
   const project = useProject(pid)
   const qc = useQueryClient()
   const [presetKey, setPresetKey] = useState('podcast_mp3')
-  const [opts, setOpts] = useState<ExportPreset & { mastering?: string; dest_dir?: string | null; speaker_labels?: boolean; timestamps?: boolean; audiogram?: { aspect: string } | null }>({
-    label: '',
-    formats: ['mp3'],
-    mp3_kbps: 192,
-    chapters: true,
-    subtitles: [],
-    transcript: [],
-    stems: false,
-    mono: false
-  })
+  const [opts, setOpts] = useState<ExportPreset & { mastering?: string; dest_dir?: string | null; speaker_labels?: boolean; timestamps?: boolean }>(BASE_OPTS)
+  const [range, setRange] = useState({ on: false, start: '0:00', end: '0:30' })
+  const timeline = useTimeline(pid)
+  const durationMs = timeline.data?.duration_ms ?? 0
+  const ranged = range.on ? rangeFrom(range.start, range.end, durationMs) : null
   const [meta, setMeta] = useState({ show: '', artist: '', episode: '', comment: '' })
   const [jobId, setJobId] = useState<string | null>(null)
   const job = useJob(jobId)
@@ -42,7 +39,10 @@ export default function ExportTab({ pid }: { pid: string }) {
 
   useEffect(() => {
     const p = settings.data?.export_presets?.[presetKey]
-    if (p) setOpts((o) => ({ ...o, ...p }))
+    // a preset replaces the output choices (so e.g. the social clip's audiogram doesn't linger), keeping mastering,
+    // destination and caption options
+    if (p) setOpts((o) => ({ ...BASE_OPTS, mastering: o.mastering, dest_dir: o.dest_dir, speaker_labels: o.speaker_labels, timestamps: o.timestamps, ...p, audiogram: p.audiogram ?? null }))
+    if (p?.audiogram) setRange((r) => ({ ...r, on: true }))
   }, [presetKey, settings.data])
   useEffect(() => {
     const s = project.data?.settings
@@ -54,7 +54,12 @@ export default function ExportTab({ pid }: { pid: string }) {
       await flushScript(pid, qc)
       await api.patch(`/projects/${pid}`, { settings: { show_name: meta.show || undefined, author: meta.artist || undefined, episode_number: meta.episode ? Number(meta.episode) : undefined } })
       const r = await api.post<{ job_id: string }>(`/projects/${pid}/export`, {
-        options: { ...opts, metadata: { show: meta.show, artist: meta.artist, episode: meta.episode, comment: meta.comment }, mastering: opts.mastering || project.data?.settings.mastering }
+        options: {
+          ...opts,
+          range_ms: ranged && 'range' in ranged ? ranged.range : undefined,
+          metadata: { show: meta.show, artist: meta.artist, episode: meta.episode, comment: meta.comment },
+          mastering: opts.mastering || project.data?.settings.mastering
+        }
       })
       setJobId(r.job_id)
       void qc.invalidateQueries({ queryKey: ['project', pid] })
@@ -151,6 +156,22 @@ export default function ExportTab({ pid }: { pid: string }) {
                   </Chip>
                 ))}
               </div>
+              <div className="flex gap-3 items-center flex-wrap">
+                <span className="text-xs text-muted w-20">Range</span>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={range.on} onChange={(e) => setRange({ ...range, on: e.target.checked })} /> Only part of the episode
+                </label>
+                {range.on && (
+                  <>
+                    <Input aria-label="Range start" value={range.start} onChange={(e) => setRange({ ...range, start: e.target.value })} className="w-20 h-8 mono text-xs" />
+                    <span className="text-muted">to</span>
+                    <Input aria-label="Range end" value={range.end} onChange={(e) => setRange({ ...range, end: e.target.value })} className="w-20 h-8 mono text-xs" />
+                    <span className="text-xs text-faint">of {formatTime(durationMs)}</span>
+                  </>
+                )}
+              </div>
+              {ranged && 'error' in ranged && <div className="text-xs text-danger">{ranged.error}</div>}
+              {range.on && <div className="text-xs text-faint">The range applies to every output: audio, subtitles and audiogram.</div>}
             </div>
           </Section>
           <Section title="Episode details (ID3 tags)">
@@ -180,7 +201,7 @@ export default function ExportTab({ pid }: { pid: string }) {
             </Button>
             {opts.dest_dir && <span className="text-xs mono text-muted truncate">{opts.dest_dir}</span>}
             <div className="flex-1" />
-            <Button variant="primary" size="lg" aria-label="Start export" icon={<Icon.Export size={15} />} loading={Boolean(running)} onClick={() => void run()}>
+            <Button variant="primary" size="lg" aria-label="Start export" icon={<Icon.Export size={15} />} loading={Boolean(running)} disabled={Boolean(ranged && 'error' in ranged)} onClick={() => void run()}>
               Export
             </Button>
           </div>

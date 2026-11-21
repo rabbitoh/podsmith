@@ -25,7 +25,11 @@ EXPORT_PRESETS: dict[str, dict[str, Any]] = {
               "stems": True},
     "subtitles": {"label": "Subtitles & transcript", "formats": [], "chapters": False,
                   "subtitles": ["srt", "vtt"], "transcript": ["txt", "md", "docx"], "stems": False},
+    # a short vertical clip for social media: pick a range in the Export tab (MASTER_PROMPT §8.5 F, §9.2)
+    "social_clip": {"label": "Social clip", "formats": [], "chapters": False, "subtitles": [], "transcript": [],
+                    "stems": False, "audiogram": {"aspect": "9x16"}},
 }
+BUILTIN_PRESET_KEYS = ("export_presets", "mastering_presets")
 
 PROJECT_TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
     "podcast": {"pace": 1.0, "mastering": "podcast", "room_tone": False, "smart_routing": False,
@@ -64,6 +68,13 @@ def seed() -> None:
             conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value_json) VALUES (?, ?)", (key, json.dumps(value))
             )
+        # presets added in later versions reach existing data dirs; presets the user already has are left alone
+        for key in BUILTIN_PRESET_KEYS:
+            row = conn.execute("SELECT value_json FROM settings WHERE key = ?", (key,)).fetchone()
+            stored = json.loads(row["value_json"]) if row else {}
+            merged = {**DEFAULT_SETTINGS[key], **stored}
+            if merged != stored:
+                conn.execute("UPDATE settings SET value_json = ? WHERE key = ?", (json.dumps(merged), key))
 
 
 def get_setting(key: str, default: Any = None) -> Any:

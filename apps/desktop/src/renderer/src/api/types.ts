@@ -384,6 +384,7 @@ export interface ExportPreset {
   stems: boolean
   mastering?: string
   mono?: boolean
+  audiogram?: { aspect: string } | null
 }
 
 export interface ImportPreview {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -49,3 +50,51 @@ def test_audiogram_renders(tmp_path: Path) -> None:
     v = next(s for s in info["streams"] if s["codec_type"] == "video")
     assert v["width"] == 1080 and v["height"] == 1080
     assert abs(float(info["format"]["duration"]) - 3.0) < 0.3
+
+
+def test_clip_range_validates_and_clamps() -> None:
+    import pytest
+
+    from podsmith.errors import PodsmithError
+    from podsmith.jobs.handlers.export import clip_range
+
+    assert clip_range([2000, 8000], 10_000) == (2000, 8000)
+    assert clip_range([-50, 99_000], 10_000) == (0, 10_000)  # clamped to the episode
+    for bad in ([5000, 5500], [8000, 2000], [12_000, 15_000], ["a", 1], [1000]):
+        with pytest.raises(PodsmithError):
+            clip_range(bad, 10_000)
+
+
+def test_social_clip_preset_exports_a_ranged_vertical_audiogram(api) -> None:  # noqa: ANN001
+    from test_flow import SCRIPT, _make_project
+
+    pid, _ = _make_project(api)
+    api.post(f"/projects/{pid}/import-script/json", {"content": SCRIPT, "commit": True})
+    api.post(f"/projects/{pid}/render", {})
+    api.wait_idle(pid)
+    preset = api.get("/settings")["export_presets"]["social_clip"]
+    assert preset["audiogram"] == {"aspect": "9x16"} and preset["formats"] == []
+    job = api.post(f"/projects/{pid}/export", {"options": {**preset, "range_ms": [1000, 5000]}})
+    done = api.wait_job(job["job_id"], timeout=180)
+    assert done["status"] == "done", done
+    video = next(o for o in done["result"]["outputs"] if o["kind"] == "video")
+    info = ffmpeg.probe(video["path"])
+    v = next(s for s in info["streams"] if s["codec_type"] == "video")
+    assert (v["width"], v["height"]) == (1080, 1920)
+    assert abs(float(info["format"]["duration"]) - 4.0) < 0.4  # only the chosen range
+    bad = api.raw("POST", f"/projects/{pid}/export", json={"options": {**preset, "range_ms": [5000, 5100]}})
+    failed = api.wait_job(bad.json()["job_id"], timeout=60)
+    assert failed["status"] == "failed" and "at least 1 second" in (failed.get("error") or "")
+
+
+def test_new_builtin_presets_reach_existing_data_dirs(api) -> None:  # noqa: ANN001
+    from podsmith.db import database, seed
+
+    stored = dict(seed.EXPORT_PRESETS)
+    stored.pop("social_clip")
+    stored["podcast_mp3"] = {**stored["podcast_mp3"], "mp3_kbps": 128}  # a user edit
+    with database.transaction() as conn:
+        conn.execute("UPDATE settings SET value_json=? WHERE key='export_presets'", (json.dumps(stored),))
+    seed.seed()
+    after = seed.get_setting("export_presets")
+    assert "social_clip" in after and after["podcast_mp3"]["mp3_kbps"] == 128
