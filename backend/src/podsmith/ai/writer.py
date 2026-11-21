@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -121,10 +122,8 @@ def cast_for(pid: str) -> list[dict[str, Any]]:
     for s in projects.list_speakers(pid):
         accent = None
         if s.get("voice_id"):
-            try:
+            with contextlib.suppress(PodsmithError):
                 accent = voices.get_row(s["voice_id"]).get("accent")
-            except PodsmithError:
-                pass
         out.append({"key": s["name"], "speaker_id": s["id"], "persona": s.get("persona"), "accent": accent,
                     "voice_id": s.get("voice_id"), "engine": s.get("engine")})
     return out
@@ -267,8 +266,9 @@ def run_script(run_id: str, provider: Any, registry: Any, progress: Callable[[fl
         base = 0.05 + 0.9 * n / max(1, len(targets))
         progress(base, f"Writing “{seg['title']}” ({n + 1}/{len(targets)})…")
         task = prompts.segment_task(outline, seg, summary, idx, len(segs))
+        step = 0.85 / max(1, len(targets))
         result = provider.generate(Prompt(prompts.SYSTEM, prefix, task), ScriptSegment, 64000,
-                                   lambda c, b=base: progress(min(base + 0.85 / max(1, len(targets)), b + c / 40000), None), usage)
+                                   lambda c, b=base, st=step: progress(min(b + st, b + c / 40000), None), usage)
         target_words = float(seg["target_minutes"]) * WORDS_PER_MINUTE
         wc = word_count(result.lines)
         if target_words > 60 and not (0.8 * target_words <= wc <= 1.2 * target_words):

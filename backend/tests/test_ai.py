@@ -64,7 +64,9 @@ def test_ingest_text_and_docx() -> None:
     d.save(buf)
     assert "Hello from a document." in ingest.file_text("a.docx", buf.getvalue())
     assert ingest.file_text("a.md", b"# Title\nBody") == "# Title\nBody"
-    with pytest.raises(Exception):
+    from podsmith.errors import PodsmithError
+
+    with pytest.raises(PodsmithError):
         ingest.file_text("a.xyz", b"x")
 
 

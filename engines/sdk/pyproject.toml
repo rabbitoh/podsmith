@@ -23,6 +23,3 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/podsmith_engine_sdk"]
 
-[tool.ruff]
-line-length = 110
-target-version = "py312"

@@ -18,7 +18,7 @@ def write_wav(path: str | Path, samples: np.ndarray, sample_rate: int) -> int:
     tmp = path.with_name(f".tmp-{os.getpid()}-{path.name}")
     sf.write(str(tmp), data, sample_rate, subtype="FLOAT", format="WAV")
     os.replace(tmp, path)
-    return int(round(len(data) * 1000 / sample_rate))
+    return round(len(data) * 1000 / sample_rate)
 
 
 def read_mono(path: str | Path) -> tuple[np.ndarray, int]:

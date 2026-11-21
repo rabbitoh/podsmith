@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -26,8 +27,6 @@ def peaks_for(path: Path) -> dict[str, object]:
         peak = float(frames.max()) or 1.0
         data = [round(float(v / peak), 3) for v in frames]
     out = {"rate": PEAKS_PER_SECOND, "duration_ms": int(len(x) * 1000 / sr), "peaks": data}
-    try:
+    with contextlib.suppress(OSError):
         cache.write_text(json.dumps(out), encoding="utf-8")
-    except OSError:
-        pass
     return out

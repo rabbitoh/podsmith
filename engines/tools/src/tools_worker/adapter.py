@@ -18,7 +18,15 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from podsmith_engine_sdk import Capabilities, EngineAdapter, EngineError, EngineManifest, LoadResult, ModelInfo, serve
+from podsmith_engine_sdk import (
+    Capabilities,
+    EngineAdapter,
+    EngineError,
+    EngineManifest,
+    LoadResult,
+    ModelInfo,
+    serve,
+)
 from podsmith_engine_sdk.audio import read_mono, write_wav
 from podsmith_engine_sdk.protocol import (
     DenoiseRequest,
