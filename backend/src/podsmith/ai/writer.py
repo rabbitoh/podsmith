@@ -106,12 +106,21 @@ def update_run(rid: str, **fields: Any) -> None:
 # ---- context -----------------------------------------------------------------------------------
 
 
+LOCAL_OPENAI = ("lmstudio", "unsloth")
+LOCAL_PROVIDERS = ("ollama", *LOCAL_OPENAI)
+
+
 def make_provider(provider: str, model: str | None, api_key: str | None) -> Any:
+    """``api_key`` is the Anthropic key for ``claude`` and the Studio key for ``unsloth``; others ignore it."""
     llm = settings.get_setting("llm", {})
     if provider == "ollama":
         from .providers.ollama import OllamaProvider
 
         return OllamaProvider(llm.get("ollama_host", "http://127.0.0.1:11434"), model or llm.get("ollama_model", ""))
+    if provider in LOCAL_OPENAI:
+        from .providers.openai_compat import OpenAICompatProvider
+
+        return OpenAICompatProvider(provider, llm.get(f"{provider}_url"), model or llm.get(f"{provider}_model", ""), api_key)
     from .providers.claude import ClaudeProvider
 
     return ClaudeProvider(api_key, model or llm.get("claude_model", "claude-opus-5-5"), llm.get("effort", "medium"))

@@ -379,13 +379,25 @@ export interface TimelineItem {
   line_id: string | null
 }
 
+export type LlmProvider = 'claude' | 'ollama' | 'lmstudio' | 'unsloth'
+
 export interface Settings {
   mastering_presets: Record<string, { label: string; lufs: number; true_peak: number; channels: number }>
   export_presets: Record<string, ExportPreset>
   project_type_defaults: Record<ProjectType, ProjectSettings>
   audition_text: string
   qa: { max_retries: number; wer_max: number; enabled: boolean; [k: string]: unknown }
-  llm: { provider: 'claude' | 'ollama'; claude_model: string; effort: string; ollama_model: string; ollama_host: string }
+  llm: {
+    provider: LlmProvider
+    claude_model: string
+    effort: string
+    ollama_model: string
+    ollama_host: string
+    lmstudio_model: string
+    lmstudio_url: string
+    unsloth_model: string
+    unsloth_url: string
+  }
   default_engine: string
   first_run_complete: boolean
   [key: string]: unknown

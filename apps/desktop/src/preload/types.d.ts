@@ -12,6 +12,11 @@ export interface AppConfig {
   firstRunDone: boolean
 }
 
+export interface SecretStatus {
+  anthropic: boolean
+  unsloth: boolean
+}
+
 export interface PodsmithBridge {
   getBackend: () => Promise<BackendResult>
   restartBackend: () => Promise<boolean>
@@ -24,8 +29,9 @@ export interface PodsmithBridge {
   openPath: (path: string) => Promise<boolean>
   installFfmpeg: () => Promise<{ ok: boolean; output: string }>
   secrets: {
-    status: () => Promise<{ anthropic: boolean }>
-    setAnthropic: (key: string | null) => Promise<{ anthropic: boolean }>
+    status: () => Promise<SecretStatus>
+    setAnthropic: (key: string | null) => Promise<SecretStatus>
+    setUnsloth: (key: string | null) => Promise<SecretStatus>
   }
 }
 

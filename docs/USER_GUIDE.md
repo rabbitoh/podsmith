@@ -101,7 +101,8 @@ The **AI writer** tab drafts a script from your sources.
 1. **Sources:** a topic or brief, article URLs, and PDF, Word, text or Markdown files.
 2. **Brief:** a format preset, a length from 30 seconds to 2 hours, tone, audience and extra instructions. The cast
    comes from the project.
-3. **Writer:** Claude (needs an API key in **Settings → AI script writer**) or a local Ollama model.
+3. **Writer:** Claude (needs an API key in **Settings → AI script writer**), or a local model in LM Studio, Unsloth
+   Studio or Ollama.
 4. **Outline:** Podsmith proposes an episode title, summary and segments. Edit titles, minutes, goals and key points;
    reorder or delete segments.
 5. **Generate:** each segment is written into the Script tab with progress shown per segment.
@@ -168,7 +169,14 @@ somewhere else. The result shows the measured loudness and peak.
 - **Engines:** install, remove and self-test engines; see each one's status, measured speed and GPU memory, licence
   and watermark.
 - **General & audio:** data folder, input device and defaults.
-- **AI script writer:** Claude API key and model, or Ollama host and model.
+- **AI script writer:** Claude API key and model; LM Studio address and model; Unsloth Studio address, API key and
+  model; or Ollama host and model.
+  - **LM Studio:** in LM Studio's Developer tab, start the server (default `http://127.0.0.1:1234/v1`). Podsmith lists
+    your downloaded models and LM Studio loads the one you pick. Use a context length of 32k or more for long episodes.
+  - **Unsloth Studio:** load a model in Studio, then create an API key in **Settings → API** (`sk-unsloth-…`) and paste
+    it into Podsmith. The address is printed when Studio starts (usually `http://127.0.0.1:8888/v1`).
+  - Podsmith unloads its speech models while a local writer runs. LM Studio and Unsloth Studio keep their model in
+    GPU memory afterwards, so eject it there before rendering audio.
 - **Diagnostics:** logs, GPU information and a debug bundle to attach to bug reports.
 
 **Backups:** a project's menu can save it as a `.podsmith` file (script, takes, assets and the voices it uses) and

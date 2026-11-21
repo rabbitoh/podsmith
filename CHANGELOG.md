@@ -18,7 +18,8 @@ First release.
 - Line-based script editor: speaker, emotion, intensity, speed, direction, gaps, overlaps, backchannels and
   non-verbal tags, with undo/redo, autosave, search, filters, bulk edits and a chapter menu.
 - Import and export of the Podsmith script format (`.txt`, `.md`, `.docx`) with a cast-mapping dialog.
-- AI script writer (Claude or local Ollama) from topics, URLs and documents, via an editable outline.
+- AI script writer (Claude, or local LM Studio, Unsloth Studio or Ollama) from topics, URLs and documents, via an
+  editable outline.
 - Background render queue that survives restarts, re-renders only changed lines, checks every take (transcription,
   pacing, silences, clipping) and retries bad ones. Lines render in batches on engines that support it.
 - Up to 8 speakers per project with natural turn-taking gaps, overlaps and backchannels.

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Body, File, Form, UploadFile
 from .. import projects
 from ..ai import ingest, writer
 from ..ai.presets import PRESETS
+from ..ai.providers import openai_compat
 from ..ai.providers.claude import MODELS as CLAUDE_MODELS
 from ..ai.providers.ollama import list_models
 from ..db import seed
@@ -28,6 +29,14 @@ def presets() -> dict[str, Any]:
 def ollama_models() -> list[dict[str, Any]]:
     host = seed.get_setting("llm", {}).get("ollama_host", "http://127.0.0.1:11434")
     return list_models(host)
+
+
+@router.get("/ai/local/{name}/models")
+def local_models(name: str, url: str | None = None) -> list[dict[str, Any]]:
+    """Models offered by LM Studio (``lmstudio``) or Unsloth Studio (``unsloth``). ``url`` tests an unsaved address."""
+    llm = seed.get_setting("llm", {})
+    key = services().cfg.unsloth_api_key if name == "unsloth" else None
+    return openai_compat.list_models(name, url or llm.get(f"{name}_url"), key)
 
 
 @router.get("/projects/{pid}/ai/sources")
@@ -88,12 +97,18 @@ def outline(pid: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     projects.get_project(pid)
     llm = seed.get_setting("llm", {})
     provider = body.get("provider") or llm.get("provider", "claude")
-    model = body.get("model") or (llm.get("ollama_model") if provider == "ollama" else llm.get("claude_model", "claude-opus-5-5"))
+    if provider not in ("claude", *writer.LOCAL_PROVIDERS):
+        raise PodsmithError("VALIDATION_ERROR", f"Unknown writer '{provider}'", 422)
+    model = body.get("model") or (llm.get(f"{provider}_model") if provider in writer.LOCAL_PROVIDERS
+                                  else llm.get("claude_model", "claude-opus-5-5"))
     if provider == "claude" and not services().cfg.anthropic_api_key:
         import os
 
         if not os.environ.get("ANTHROPIC_API_KEY"):
-            raise PodsmithError("NO_API_KEY", "Add your Anthropic API key in Settings → AI script writer, or switch to Ollama.", 400)
+            raise PodsmithError("NO_API_KEY", "Add your Anthropic API key in Settings → AI script writer, or switch to a local writer.", 400)
+    if provider == "unsloth" and not services().cfg.unsloth_api_key:
+        raise PodsmithError("NO_API_KEY", "Add your Unsloth Studio API key in Settings → AI script writer "
+                                          "(create one in Unsloth Studio → Settings → API).", 400)
     params = {k: body[k] for k in ("preset", "minutes", "tone", "audience", "australian", "topic", "extra", "intro_outro")
               if k in body and body[k] is not None}
     run = writer.create_run(pid, provider, model or "", params)

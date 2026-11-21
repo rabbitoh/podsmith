@@ -1,6 +1,6 @@
 # Podsmith progress
 
-## Current phase: release 1 complete (all 12 phases), plus user-requested additions: prompt-first voice design, Maya1 character design engine, per-voice character effects
+## Current phase: release 1 complete (all 12 phases), plus user-requested additions: prompt-first voice design, Maya1 character design engine, per-voice character effects, LM Studio and Unsloth Studio AI writers
 
 ## Completed phases
 - Phase 0 — Scaffold, toolchain, app shell (2026-11-21)
@@ -43,6 +43,7 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 - [x] Maya1 comparison ([qa/maya1-compare.json](qa/maya1-compare.json), listening files in `qa/listening/maya1/`)
 - [x] Per-voice character effects (presets, pitch, body size, reverb) on derived takes; preview in the voice drawer; kept through voice export/import and project restore (`test_effects.py` 4/4, e2e `effects.spec`)
 - [x] Self-test fix: design-only engines pass by designing a usable voice
+- [x] AI writer: LM Studio and Unsloth Studio via one OpenAI-compatible provider (`ai/providers/openai_compat.py`); Unsloth key stored with DPAPI like the Anthropic key; GPU guard covers all local writers (`test_ai_openai_compat.py` 10/10, fake server). Not yet tried against a live server.
 
 ## Task log (Phase 12, complete)
 - [x] Audiogram MP4 export with aspect presets and a time range; Social clip preset
@@ -99,6 +100,8 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 - 2026-11-22 — **Maya1 added as a design engine, not a renderer.** It designs from a description but can't clone, so a saved candidate becomes the voice's reference and lines are rendered by a cloning engine. Measured: Maya1 voices survive cloning (pitch within ~5–10 % on Qwen3/VoxCPM2/Chatterbox, WER 0.0–0.06). Maya1 is not more extreme in pitch than Qwen3 (Qwen3 went lower for giant/villain) but gives the darkest, softest timbres and performs inline tags in character. Rejected: MOSS-VoiceGenerator (no character examples, only an unlabelled internal win-rate chart); Pocket TTS (requires accepting terms); Breeze TTS 2 (non-commercial).
 - 2026-11-22 — **Character effects are applied to derived take copies, not baked in or mix-only.** Baking would re-render every line on each change; mix-only would leave script playback dry. Effected copies (keyed by settings hash, length-preserving) serve playback, mixdown and exports; changing effects only re-runs FFmpeg. Only presets contribute raw filter strings; user values are clamped numbers. Scenes (MOSS) hold several voices in one clip, so voice effects don't apply inside scenes.
 - 2026-11-21 — **Out-of-order work:** parts of Phase 12 (audiogram export, electron-builder config, first-run wizard FFmpeg install and starter voices) were drafted before Phases 10–11 were complete. They are committed but unverified against Phase 12 acceptance.
+
+- 2026-11-22 — **LM Studio / Unsloth Studio writer: httpx, not the openai SDK.** We use httpx against `/v1/chat/completions` instead of adding the `openai` SDK. Unsloth Studio doesn't document `response_format`, so the provider tries `json_schema`, then `json_object`, then plain prompting (with the schema in the prompt) when the server answers 400/422; output is always pydantic-validated with one retry. Neither app unloads its model after a call (unlike Ollama `keep_alive=0`), so the UI tells the user to eject it before rendering.
 
 ## Pinned versions actually installed
 | Package | Version |
@@ -184,7 +187,7 @@ GPU test suites (`pytest -m gpu`): Qwen3 1/1, VoxCPM2 1/1, Chatterbox 1/1 (after
 - Real-engine renders run at ~1.2–1.3× real time, so a 2-hour episode takes ~2.3–2.6 h to render on Qwen3. That is acceptable for v1, but the per-line QA transcription and retries are the next target (wall-clock RTF 1.17–1.29 vs per-take generation RTF 0.70–0.76, so render takes ~1.4–1.7× the generation time alone).
 - Before running GPU work, check `nvidia-smi`: other apps (ComfyUI) can hold most of the card.
 - Per-phase listening packs for phases 5–9 were never made; the Phase 12 pack and the GPU checks cover the same engines on the release build. VRAM/RTF per engine are now in the Engine status table.
-- Needs a manual check (not automated): microphone recording and the A/B cleanup preview in the clone wizard; timeline drag/trim by mouse; the AI writer against a live provider (no Anthropic key here; Ollama not installed).
+- Needs a manual check (not automated): microphone recording and the A/B cleanup preview in the clone wizard; timeline drag/trim by mouse; the AI writer against a live provider (no Anthropic key here; Ollama not installed; LM Studio and Unsloth Studio not running during the 2026-11-22 session).
 - Idle engine workers keep their CUDA contexts (~0.5–1 GB each) after their models unload, so whole-card VRAM creeps up as more engines are used in one session. Possible follow-up: stop idle workers instead of only unloading models.
 - MOSS self-test on a 5.4 s scene ran at RTF 7.7 in the installed app: fixed overhead dominates short scenes, and the codec's GPU visit wasn't counted (fixed in `e9729bb`, not yet re-measured in an installed build).
 - The installer isn't code-signed (SmartScreen warns); Windows 10 is untested; the CI workflow has never run.

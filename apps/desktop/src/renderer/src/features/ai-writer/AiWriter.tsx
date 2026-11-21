@@ -3,11 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage } from '../../api/client'
 import { useLines, useSpeakers, useVoices } from '../../api/hooks'
 import { useJob, useSettings, jobError } from '../../api/queries'
-import type { AiRun, Outline, OutlineSegment, Source } from '../../api/types'
+import type { AiRun, LlmProvider, Outline, OutlineSegment, Source } from '../../api/types'
 import { onEvent } from '../../api/ws'
 import { Icon } from '../../components/icons'
 import { Badge, Button, Chip, ErrorBox, Field, IconButton, Input, Progress, Section, Select, Slider, Spinner, Textarea } from '../../components/ui'
 import { toast, useUi } from '../../stores/ui'
+import { PROVIDERS, defaultModel, useLocalModels } from '../settings/llmProviders'
 
 interface PresetInfo {
   label: string
@@ -28,8 +29,9 @@ export default function AiWriter({ pid, onDone }: { pid: string; onDone: () => v
   const [topic, setTopic] = useState('')
   const [url, setUrl] = useState('')
   const [brief, setBrief] = useState({ preset: 'cohost', minutes: 10, tone: '', audience: '', australian: true, extra: '' })
-  const [provider, setProvider] = useState<'claude' | 'ollama'>('claude')
+  const [provider, setProvider] = useState<LlmProvider>('claude')
   const [model, setModel] = useState('')
+  const localModels = useLocalModels(provider)
   const [outline, setOutline] = useState<Outline | null>(null)
   const [outlineJob, setOutlineJob] = useState<string | null>(null)
   const [scriptJob, setScriptJob] = useState<string | null>(null)
@@ -41,7 +43,7 @@ export default function AiWriter({ pid, onDone }: { pid: string; onDone: () => v
   useEffect(() => {
     if (settings.data?.llm) {
       setProvider(settings.data.llm.provider)
-      setModel(settings.data.llm.provider === 'ollama' ? settings.data.llm.ollama_model : settings.data.llm.claude_model)
+      setModel(defaultModel(settings.data.llm, settings.data.llm.provider))
     }
   }, [settings.data])
   useEffect(() => {
@@ -227,14 +229,14 @@ export default function AiWriter({ pid, onDone }: { pid: string; onDone: () => v
                 <input type="checkbox" checked={brief.australian} onChange={(e) => setBrief({ ...brief, australian: e.target.checked })} /> Australian spelling &amp; idiom
               </label>
               <div className="flex items-end gap-2">
-                <Field label="Writer" className="w-36">
+                <Field label="Writer" className="w-40">
                   <Select
                     value={provider}
                     onChange={(v) => {
-                      setProvider(v as 'claude' | 'ollama')
-                      setModel(v === 'ollama' ? (settings.data?.llm.ollama_model ?? '') : (settings.data?.llm.claude_model ?? 'claude-opus-5-5'))
+                      setProvider(v as LlmProvider)
+                      setModel(defaultModel(settings.data?.llm, v as LlmProvider))
                     }}
-                    options={[{ value: 'claude', label: 'Claude (API)' }, { value: 'ollama', label: 'Ollama (local)' }]}
+                    options={PROVIDERS.map((p) => ({ value: p.value, label: p.short }))}
                   />
                 </Field>
                 {provider === 'claude' ? (
@@ -243,7 +245,16 @@ export default function AiWriter({ pid, onDone }: { pid: string; onDone: () => v
                   </Field>
                 ) : (
                   <Field label="Model" className="flex-1">
-                    <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="set in Settings → AI script writer" />
+                    <Select
+                      value={model}
+                      onChange={setModel}
+                      ariaLabel="Local model"
+                      options={[
+                        { value: '', label: localModels.isError ? 'Server not reachable — see Settings' : localModels.isLoading ? 'Loading…' : '— choose —' },
+                        ...(model && !localModels.data?.some((m) => m.name === model) ? [{ value: model, label: model }] : []),
+                        ...(localModels.data ?? []).map((m) => ({ value: m.name, label: m.label }))
+                      ]}
+                    />
                   </Field>
                 )}
                 <Button variant="primary" icon={<Icon.Sparkle size={14} />} loading={Boolean(outlineRunning) || genOutline.isPending} disabled={spk.length === 0} onClick={() => genOutline.mutate()}>

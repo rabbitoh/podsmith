@@ -18,7 +18,8 @@ const bridge: PodsmithBridge = {
   installFfmpeg: () => ipcRenderer.invoke('system:installFfmpeg'),
   secrets: {
     status: () => ipcRenderer.invoke('secrets:status'),
-    setAnthropic: (key) => ipcRenderer.invoke('secrets:setAnthropic', key)
+    setAnthropic: (key) => ipcRenderer.invoke('secrets:setAnthropic', key),
+    setUnsloth: (key) => ipcRenderer.invoke('secrets:setUnsloth', key)
   }
 }
 

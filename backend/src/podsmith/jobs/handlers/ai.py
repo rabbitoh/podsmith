@@ -27,12 +27,14 @@ def ingest_source(ctx: JobContext) -> dict[str, Any]:
 
 
 def _provider(ctx: JobContext, run: dict[str, Any]) -> Any:
-    return writer.make_provider(run["provider"], run["model"], ctx.services.cfg.anthropic_api_key)
+    cfg = ctx.services.cfg
+    key = cfg.unsloth_api_key if run["provider"] == "unsloth" else cfg.anthropic_api_key
+    return writer.make_provider(run["provider"], run["model"], key)
 
 
 def _gpu_guard(ctx: JobContext, run: dict[str, Any]) -> Any:
     """Local LLMs share the GPU: unload TTS models and hold the GPU for the duration."""
-    if run["provider"] != "ollama":
+    if run["provider"] not in writer.LOCAL_PROVIDERS:
         return nullcontext()
     ctx.services.gpu.unload_all()
     return ctx.services.gpu.exclusive()

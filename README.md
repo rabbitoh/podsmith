@@ -7,7 +7,8 @@ recordings stay on your computer.
 - **Voices:** clone from a 3 s – 10 min recording (with automatic cleanup and transcription), or design one from a
   description and pick from three candidates.
 - **Scripts:** a line-by-line editor with emotion, pacing, overlaps, backchannels and non-verbal sounds; import from
-  text, Markdown or Word; or let the AI writer draft one from your sources (Claude or local Ollama).
+  text, Markdown or Word; or let the AI writer draft one from your sources (Claude, or local LM Studio, Unsloth Studio
+  or Ollama).
 - **Production:** background rendering with automatic quality checks, a multi-track timeline, music and SFX with
   ducking, mastering to podcast loudness standards, and exports to MP3/WAV/FLAC/M4A, stems, chapters, subtitles,
   transcripts and social-media audiograms.
@@ -74,9 +75,13 @@ All engines and models are licensed for commercial use. Install more engines any
 - The shared download cache (`cache\uv`) can be deleted safely while Podsmith is closed.
 - Exports and rendered takes are kept per project under `projects/`.
 
-**AI writer: Ollama can't be reached**
-- Install [Ollama](https://ollama.com), start it, and pull a model (for example `ollama pull qwen3:14b`).
-- Check the host in **Settings → AI script writer** (default `http://127.0.0.1:11434`).
+**AI writer: local writer can't be reached**
+- **LM Studio:** open the Developer tab and start the server; check the address in **Settings → AI script writer**
+  (default `http://127.0.0.1:1234/v1`).
+- **Unsloth Studio:** start Studio and load a model, then check the address it prints (usually port 8888). A 401 error
+  means the API key is missing or wrong: create one in Studio's **Settings → API**.
+- **Ollama:** install [Ollama](https://ollama.com), start it, and pull a model (for example `ollama pull qwen3:14b`);
+  default host `http://127.0.0.1:11434`.
 - Large local models compete with the speech engines for GPU memory; render audio and write scripts at different
   times, or use Claude.
 

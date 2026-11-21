@@ -34,7 +34,7 @@ function startBackend(): Promise<BackendInfo> {
   const cfg = loadConfig()
   backendError = null
   backendPromise = backend
-    .start({ dataDir: cfg.dataDir, anthropicKey: getSecret('anthropic'), onStatus: sendStatus })
+    .start({ dataDir: cfg.dataDir, anthropicKey: getSecret('anthropic'), unslothKey: getSecret('unsloth'), onStatus: sendStatus })
     .then((info) => {
       sendStatus('Backend connected')
       return info
@@ -138,19 +138,23 @@ function registerIpc(): void {
       child.on('exit', (code) => resolveP({ ok: code === 0, output: output.slice(-2000) }))
     })
   })
-  ipcMain.handle('secrets:status', () => ({ anthropic: hasSecret('anthropic') }))
-  ipcMain.handle('secrets:setAnthropic', async (_e, key: string | null) => {
-    setSecret('anthropic', key)
+  const secretStatus = (): { anthropic: boolean; unsloth: boolean } => ({ anthropic: hasSecret('anthropic'), unsloth: hasSecret('unsloth') })
+  // Encrypt and store, then hand the plain key to the running backend (it keeps it in memory only).
+  const storeSecret = async (name: 'anthropic' | 'unsloth', key: string | null): Promise<{ anthropic: boolean; unsloth: boolean }> => {
+    setSecret(name, key)
     const info = backend.info
     if (info) {
-      await fetch(`${info.url}/api/v1/secrets/anthropic`, {
+      await fetch(`${info.url}/api/v1/secrets/${name}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${info.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ key })
       })
     }
-    return { anthropic: hasSecret('anthropic') }
-  })
+    return secretStatus()
+  }
+  ipcMain.handle('secrets:status', secretStatus)
+  ipcMain.handle('secrets:setAnthropic', (_e, key: string | null) => storeSecret('anthropic', key))
+  ipcMain.handle('secrets:setUnsloth', (_e, key: string | null) => storeSecret('unsloth', key))
 }
 
 app.whenReady().then(() => {

@@ -55,7 +55,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "qa": {"max_retries": 2, "wer_max": 0.20, "cps_min": 6.0, "cps_max": 25.0, "silence_max_ms": 2000,
            "duration_ratio_min": 0.4, "duration_ratio_max": 2.5, "enabled": True},
     "llm": {"provider": "claude", "claude_model": "claude-opus-5-5", "effort": "medium",
-            "ollama_model": "", "ollama_host": "http://127.0.0.1:11434"},
+            "ollama_model": "", "ollama_host": "http://127.0.0.1:11434",
+            "lmstudio_model": "", "lmstudio_url": "http://127.0.0.1:1234/v1",
+            "unsloth_model": "", "unsloth_url": "http://127.0.0.1:8888/v1"},
     "default_engine": "qwen3",
     "starter_voices_offered": False,
     "first_run_complete": False,
@@ -77,19 +79,30 @@ def seed() -> None:
                 conn.execute("UPDATE settings SET value_json = ? WHERE key = ?", (json.dumps(merged), key))
 
 
+# Dict settings whose saved value should pick up keys added in later versions (e.g. new LLM providers).
+MERGE_DEFAULTS = ("llm",)
+
+
+def _with_defaults(key: str, value: Any) -> Any:
+    base = DEFAULT_SETTINGS.get(key)
+    if key in MERGE_DEFAULTS and isinstance(base, dict) and isinstance(value, dict):
+        return {**base, **value}
+    return value
+
+
 def get_setting(key: str, default: Any = None) -> Any:
     with database.connect() as conn:
         row = conn.execute("SELECT value_json FROM settings WHERE key = ?", (key,)).fetchone()
     if row is None:
         return DEFAULT_SETTINGS.get(key, default)
-    return json.loads(row["value_json"])
+    return _with_defaults(key, json.loads(row["value_json"]))
 
 
 def all_settings() -> dict[str, Any]:
     with database.connect() as conn:
         rows = conn.execute("SELECT key, value_json FROM settings").fetchall()
     out = dict(DEFAULT_SETTINGS)
-    out.update({r["key"]: json.loads(r["value_json"]) for r in rows})
+    out.update({r["key"]: _with_defaults(r["key"], json.loads(r["value_json"])) for r in rows})
     return out
 
 

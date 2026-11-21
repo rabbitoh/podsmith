@@ -83,6 +83,14 @@ def set_anthropic_key(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     return ok(anthropic_key=bool(key))
 
 
+@router.post("/secrets/unsloth")
+def set_unsloth_key(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Unsloth Studio API key (sk-unsloth-…), same handling as the Anthropic key."""
+    key = (body.get("key") or "").strip() or None
+    services().cfg.unsloth_api_key = key
+    return ok(unsloth_key=bool(key))
+
+
 @router.get("/gpu")
 def gpu() -> dict[str, Any]:
     return services().gpu.snapshot()

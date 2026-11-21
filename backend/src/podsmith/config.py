@@ -33,6 +33,7 @@ class Config:
     ffmpeg: str | None = None
     ollama_host: str = "http://127.0.0.1:11434"
     anthropic_api_key: str | None = None
+    unsloth_api_key: str | None = None
     resources: Path = field(default_factory=repo_root)
     envs_in_data_dir: bool = False
     uv_exe: str = "uv"
@@ -70,6 +71,7 @@ class Config:
             ffmpeg=os.environ.get("PODSMITH_FFMPEG") or None,
             ollama_host=os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"),
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY") or None,
+            unsloth_api_key=os.environ.get("UNSLOTH_API_KEY") or None,
             envs_in_data_dir=os.environ.get("PODSMITH_ENVS_IN_DATA_DIR") == "1",
             uv_exe=os.environ.get("PODSMITH_UV") or "uv",
         )

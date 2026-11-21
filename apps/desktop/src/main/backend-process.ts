@@ -18,6 +18,7 @@ export interface BackendInfo {
 export interface StartOptions {
   dataDir: string
   anthropicKey?: string | null
+  unslothKey?: string | null
   onStatus?: (message: string) => void
 }
 
@@ -108,6 +109,7 @@ export class BackendProcess {
     }
     delete env.VIRTUAL_ENV
     if (opts.anthropicKey) env.ANTHROPIC_API_KEY = opts.anthropicKey
+    if (opts.unslothKey) env.UNSLOTH_API_KEY = opts.unslothKey
     if (app.isPackaged) {
       env.PODSMITH_ENVS_IN_DATA_DIR = '1'
       env.UV_PROJECT_ENVIRONMENT = join(opts.dataDir, 'envs', 'backend')
