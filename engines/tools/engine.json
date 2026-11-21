@@ -1,0 +1,10 @@
+{
+  "id": "tools",
+  "entry": "tools-worker",
+  "kind": "tools",
+  "name": "Tools (transcribe · isolate · denoise)",
+  "licence": "MIT",
+  "description": "Transcription with word timings, vocal isolation, denoising and VAD — powers voice cleanup, automatic quality checks and captions.",
+  "download_gb": 3,
+  "start_timeout_s": 300
+}

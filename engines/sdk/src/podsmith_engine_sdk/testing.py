@@ -62,6 +62,8 @@ def check_design(adapter: EngineAdapter, tmp_path: Path) -> None:
             assert e.code == "UNSUPPORTED"
         return
     design_model = next((m.id for m in adapter.manifest.models if m.role == "design"), None)
+    if design_model:
+        adapter.load(design_model)
     res = adapter.design(
         DesignRequest(description="A calm Australian woman in her thirties.", text="Testing one two three.",
                       n=2, seed=3, out_dir=str(tmp_path / "design"), model=design_model)

@@ -1,0 +1,10 @@
+{
+  "id": "qwen3",
+  "entry": "qwen3-worker",
+  "kind": "tts",
+  "name": "Qwen3-TTS",
+  "licence": "Apache-2.0",
+  "description": "Alibaba Qwen3-TTS 1.7B: high-quality zero-shot cloning and voice design from a text description.",
+  "download_gb": 9,
+  "start_timeout_s": 300
+}

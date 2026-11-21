@@ -1,0 +1,187 @@
+"""Qwen3-TTS engine adapter (Apache-2.0).
+
+Verified against qwen-tts 0.1.1 source (inference/qwen3_tts_model.py):
+* ``Qwen3TTSModel.from_pretrained(repo, device_map=..., dtype=..., attn_implementation=...)``
+* ``create_voice_clone_prompt(ref_audio, ref_text, x_vector_only_mode)`` -> list[VoiceClonePromptItem]
+* ``generate_voice_clone(text, language, voice_clone_prompt=...)`` -> (wavs, sr)  — Base model, **no instruct**
+* ``generate_voice_design(text, instruct, language)`` -> (wavs, sr)            — VoiceDesign model
+
+The Base (clone) model exposes no instruction input, so this engine reports ``instruct=False`` for
+cloned voices; emotional lines should be routed to VoxCPM2 / Chatterbox (MASTER_PROMPT §15).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+from podsmith_engine_sdk import (
+    Capabilities,
+    DesignRequest,
+    EngineAdapter,
+    EngineError,
+    EngineManifest,
+    LoadResult,
+    ModelInfo,
+    SynthRequest,
+    SynthResult,
+    serve,
+)
+from podsmith_engine_sdk.audio import to_numpy, write_wav
+
+log = logging.getLogger("podsmith.qwen3")
+
+ENGINE_VERSION = "qwen-tts-0.1.1"
+MODELS = {
+    "qwen3-base-1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "qwen3-design-1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+}
+
+MANIFEST = EngineManifest(
+    id="qwen3",
+    name="Qwen3-TTS",
+    version=ENGINE_VERSION,
+    kind="tts",
+    licence="Apache-2.0",
+    licence_url="https://github.com/QwenLM/Qwen3-TTS/blob/main/LICENSE",
+    watermark=None,
+    description="Alibaba Qwen3-TTS 1.7B: high-quality zero-shot cloning from a 3–10 s reference, and voice design "
+    "from a text description. Cloned voices render neutral (the clone model has no emotion control).",
+    default_model="qwen3-base-1.7b",
+    models=[
+        ModelInfo(id="qwen3-base-1.7b", hf_repo=MODELS["qwen3-base-1.7b"], size_gb=4.5, role="clone", vram_gb_est=6.5),
+        ModelInfo(id="qwen3-design-1.7b", hf_repo=MODELS["qwen3-design-1.7b"], size_gb=4.5, role="design",
+                  vram_gb_est=6.5),
+    ],
+    capabilities=Capabilities(
+        clone=True, design=True, instruct=False, emotion_tags=False, nonverbal_tags={}, speed_native=False,
+        dialogue_native=False, max_chars=350, sample_rate=24000,
+        languages=["en", "zh", "ja", "ko", "de", "fr", "ru", "pt", "es", "it"], seed_deterministic=True,
+    ),
+)
+
+
+def _seed(seed: int) -> None:
+    import torch
+
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+class Qwen3Adapter(EngineAdapter):
+    def __init__(self) -> None:
+        super().__init__(MANIFEST)
+        self._models: dict[str, Any] = {}
+        self._prompts: dict[str, Any] = {}  # anchor_sha|mode -> prompt items
+
+    # ---- lifecycle --------------------------------------------------------------------------
+    def load(self, model: str) -> LoadResult:
+        if model not in MODELS:
+            raise EngineError("BAD_REQUEST", f"unknown model {model}")
+        if model in self._models:
+            return LoadResult(model=model, vram_mb=0, load_ms=0)
+        import torch
+        from qwen_tts import Qwen3TTSModel
+
+        if not torch.cuda.is_available():
+            raise EngineError("NO_CUDA", "CUDA GPU not available to PyTorch")
+        before = torch.cuda.memory_reserved()
+        t0 = time.time()
+        self._models[model] = Qwen3TTSModel.from_pretrained(
+            MODELS[model], device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa"
+        )
+        torch.cuda.synchronize()
+        vram = int((torch.cuda.memory_reserved() - before) / (1024 * 1024))
+        return LoadResult(model=model, vram_mb=vram, load_ms=int((time.time() - t0) * 1000))
+
+    def unload(self, model: str | None) -> None:
+        targets = list(self._models) if model is None else [model]
+        for m in targets:
+            self._models.pop(m, None)
+            if m == "qwen3-base-1.7b":
+                self._prompts.clear()
+        import gc
+
+        gc.collect()
+        try:
+            import torch
+
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+    def loaded_models(self) -> list[str]:
+        return sorted(self._models)
+
+    def download(self, models: list[str] | None = None) -> None:
+        from huggingface_hub import snapshot_download
+
+        for mid in models or list(MODELS):
+            log.info("downloading %s", MODELS[mid])
+            snapshot_download(MODELS[mid])
+
+    # ---- synthesis --------------------------------------------------------------------------
+    def _get(self, model: str) -> Any:
+        m = self._models.get(model)
+        if m is None:
+            raise EngineError("MODEL_NOT_LOADED", f"{model} is not loaded")
+        return m
+
+    def _prompt(self, tts: Any, req: SynthRequest) -> Any:
+        transcript = (req.voice.anchor_transcript or "").strip()
+        xvec = not transcript or bool(req.params.get("xvector_only"))
+        key = f"{req.voice.anchor_sha}|{'x' if xvec else 'icl'}"
+        if key not in self._prompts:
+            if not Path(req.voice.anchor_path).exists():
+                raise EngineError("BAD_REFERENCE", f"reference audio missing: {req.voice.anchor_path}")
+            self._prompts[key] = tts.create_voice_clone_prompt(
+                ref_audio=req.voice.anchor_path, ref_text=None if xvec else transcript, x_vector_only_mode=xvec
+            )
+            if len(self._prompts) > 64:
+                self._prompts.pop(next(iter(self._prompts)))
+        return self._prompts[key]
+
+    def synthesize(self, req: SynthRequest) -> SynthResult:
+        model = req.model or MANIFEST.default_model
+        if model != "qwen3-base-1.7b":
+            raise EngineError("BAD_REQUEST", "synthesize requires the clone model (qwen3-base-1.7b)")
+        tts = self._get(model)
+        warnings: list[str] = []
+        if req.delivery.emotion != "neutral" or req.delivery.direction:
+            warnings.append("Qwen3 clone model has no emotion control; rendered neutral")
+        prompt = self._prompt(tts, req)
+        _seed(req.seed)
+        gen: dict[str, Any] = {}
+        for k in ("temperature", "top_p", "top_k", "repetition_penalty"):
+            if k in req.params:
+                gen[k] = req.params[k]
+        wavs, sr = tts.generate_voice_clone(text=req.text, language="English", voice_clone_prompt=prompt, **gen)
+        audio = to_numpy(wavs[0])
+        dur = write_wav(req.out_path, audio, sr)
+        return SynthResult(out_path=req.out_path, sample_rate=sr, duration_ms=dur, engine_version=ENGINE_VERSION,
+                           seed=req.seed, warnings=warnings)
+
+    def design(self, req: DesignRequest) -> list[SynthResult]:
+        model = req.model or "qwen3-design-1.7b"
+        tts = self._get(model)
+        out_dir = Path(req.out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        results = []
+        for i in range(req.n):
+            seed = req.seed + i
+            _seed(seed)
+            wavs, sr = tts.generate_voice_design(text=req.text, instruct=req.description, language="English")
+            path = out_dir / f"candidate_{i + 1}.wav"
+            dur = write_wav(path, to_numpy(wavs[0]), sr)
+            results.append(SynthResult(out_path=str(path), sample_rate=sr, duration_ms=dur,
+                                       engine_version=ENGINE_VERSION, seed=seed))
+        return results
+
+
+def main() -> None:
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    serve(Qwen3Adapter)
