@@ -16,6 +16,7 @@
     "e2e": "npm run e2e -w apps/desktop",
     "check": "npm run lint && npm test && npm run test:py && npm run e2e",
     "dist": "npm run dist -w apps/desktop",
+    "licenses": "python scripts/prepare-dist.py --licenses",
     "gen-types": "powershell -ExecutionPolicy Bypass -File scripts/gen-types.ps1"
   },
   "engines": {

@@ -17,6 +17,10 @@ voxcpm2-worker = "voxcpm2_worker.adapter:main"
 
 [tool.uv]
 environments = ["sys_platform == 'win32'"]
+# voxcpm 2.0.3 declares funasr but never imports it on the inference path; funasr pulls in kaldiio 2.18.1, whose
+# wheel ships an NTT evaluation-only licence (internal testing, no redistribution). The never-true marker keeps both
+# out of the environment (MASTER_PROMPT §10.4).
+override-dependencies = ["funasr ; sys_platform == 'never'"]
 
 [tool.uv.sources]
 podsmith-engine-sdk = { path = "../sdk", editable = true }

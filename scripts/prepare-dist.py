@@ -112,6 +112,12 @@ def licence_report() -> None:
 
 
 if __name__ == "__main__":
-    bundle_uv()
-    make_icon()
-    licence_report()
+    import sys
+
+    if "--licenses" in sys.argv:  # npm run licenses: just the third-party report
+        licence_report()
+        print(BUILD / "licenses" / "THIRD_PARTY.txt")
+    else:
+        bundle_uv()
+        make_icon()
+        licence_report()

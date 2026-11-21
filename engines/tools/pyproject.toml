@@ -20,6 +20,10 @@ tools-worker = "tools_worker.adapter:main"
 
 [tool.uv]
 environments = ["sys_platform == 'win32'"]
+# audio-separator hard-depends on diffq-fixed (CC BY-NC 4.0, non-commercial). It is imported only by the Demucs
+# architecture, which audio-separator loads lazily; Podsmith uses a Mel-Band RoFormer model, so the never-true
+# marker keeps the non-commercial package out of the environment (MASTER_PROMPT §10.4).
+override-dependencies = ["diffq-fixed ; sys_platform == 'never'"]
 
 [tool.uv.sources]
 podsmith-engine-sdk = { path = "../sdk", editable = true }
