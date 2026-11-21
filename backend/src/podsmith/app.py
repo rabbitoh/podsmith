@@ -50,6 +50,14 @@ def create_app(cfg: Config, start_scheduler: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         bus.bind_loop(asyncio.get_running_loop())
+        try:
+            from .backup import purge
+
+            purged = purge(cfg.data_dir)
+            if any(purged.values()):
+                log.info("purged soft-deleted items: %s", purged)
+        except Exception:
+            log.exception("purge failed")
         if start_scheduler:
             services.scheduler = Scheduler(services)
             services.scheduler.start()

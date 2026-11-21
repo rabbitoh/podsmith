@@ -54,6 +54,33 @@ def duplicate(pid: str) -> dict[str, Any]:
     return projects.duplicate_project(pid)
 
 
+@router.post("/{pid}/backup")
+def backup_project(pid: str) -> dict[str, Any]:
+    from .. import backup, files
+    from .deps import services
+
+    out = backup.backup(services().cfg.data_dir, pid)
+    return {"path": str(out), "url": files.url_for(out), "filename": out.name}
+
+
+@router.post("/restore")
+async def restore_project(file: UploadFile = File(...)) -> dict[str, Any]:
+    import shutil as _sh
+
+    from .. import backup
+    from ..util.ids import new_id
+    from .deps import services
+
+    s = services()
+    tmp = s.cfg.sub("tmp") / f"upload-{new_id()}.podsmith"
+    with open(tmp, "wb") as out:
+        _sh.copyfileobj(file.file, out)
+    try:
+        return backup.restore(s.cfg.data_dir, tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 # ---- speakers -----------------------------------------------------------------------------------
 
 
