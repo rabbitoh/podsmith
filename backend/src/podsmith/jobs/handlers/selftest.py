@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import soundfile as sf
 from podsmith_engine_sdk.audio import write_wav
 from podsmith_engine_sdk.protocol import (
     DesignRequest,
@@ -92,6 +93,12 @@ def selftest(ctx: JobContext) -> dict[str, Any]:
         s.registry.set_state(engine_id, measured=measured, last_selftest=result)
     elif caps.dialogue_native:
         result.update(_dialogue_selftest(ctx, engine_id, anchor, out_dir))
+    elif "design_seconds" in result:  # design-only engine (e.g. Maya1): designing the test voice is the test
+        duration_ms = round(sf.info(anchor.anchor_path).duration * 1000)
+        if duration_ms < 1000:
+            raise PodsmithError("SELFTEST_FAILED", f"designed test voice too short ({duration_ms} ms)", 500)
+        result.update({"duration_ms": duration_ms, "url": result["design_url"], "mode": "design"})
+        s.registry.set_state(engine_id, last_selftest=result)
     else:
         raise PodsmithError("SELFTEST_UNSUPPORTED", f"{manifest.name} has nothing the self-test can check", 400)
     return result

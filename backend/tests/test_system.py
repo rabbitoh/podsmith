@@ -114,3 +114,17 @@ def test_selftest_tools_engine_transcribes_the_fixture(api: Api, cfg: Config) ->
     assert done["status"] == "done", done
     assert done["result"]["wer"] == 0.0 and done["result"]["words"] > 5
     assert bad["status"] == "failed" and "transcription check failed" in bad["error"]
+
+
+def test_selftest_design_only_engine_passes_on_design(api: Api) -> None:
+    from podsmith import services
+
+    caps = services.get().registry.manifest("mock").capabilities
+    saved = (caps.clone, caps.dialogue_native, caps.tools)
+    caps.clone, caps.dialogue_native, caps.tools = False, False, []  # design only, like Maya1
+    try:
+        done = api.wait_job(api.post("/engines/mock/selftest")["job_id"], timeout=120)
+    finally:
+        caps.clone, caps.dialogue_native, caps.tools = saved
+    assert done["status"] == "done", done
+    assert done["result"]["mode"] == "design" and done["result"]["duration_ms"] > 1000 and done["result"]["url"]
