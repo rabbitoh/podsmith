@@ -200,8 +200,8 @@ export default function ExportTab({ pid }: { pid: string }) {
               <div className="flex flex-col gap-2">
                 {result.report?.lufs != null && (
                   <div className="flex gap-2">
-                    <Badge tone="success">{result.report.lufs} LUFS</Badge>
-                    <Badge>{result.report.true_peak} dBTP</Badge>
+                    <Badge tone="success">{result.report.lufs.toFixed(1)} LUFS</Badge>
+                    {result.report.true_peak != null && <Badge>{result.report.true_peak.toFixed(1)} dBTP</Badge>}
                   </div>
                 )}
                 {result.report?.warnings?.map((w, i) => (
