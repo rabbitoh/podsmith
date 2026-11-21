@@ -1,19 +1,24 @@
 # Podsmith progress
 
-## Current phase: 10 — Long-form hardening (2-hour episodes)
+## Current phase: 11 — MOSS-TTSD experimental scene mode
 
 ## Completed phases
 - Phase 0 — Scaffold, toolchain, app shell (2026-11-21)
+- Phase 10 — Long-form hardening (2026-11-21; evidence in the Verification log)
 - Phases 1–9 — implemented and committed on 2026-11-21 (`159812e` phases 1–4 backend; `3f23a5e` UI, VoxCPM2/Chatterbox, timeline, mixer, AI writer). **Per-phase acceptance evidence was not recorded here at the time**; only the Phase 4 listening pack exists. Re-verify against §12 before release (see Known issues).
 
 ## Task log (current phase)
+- [ ] Phase 11 not started
+
+## Task log (Phase 10, complete)
 - [x] `scripts/stress-2h.py` — 1,800-line, 4-speaker script with chapters, cues, backchannels; import → render → mix → export, reports timings and peak RSS
 - [x] Bounded-memory mixing — mixdown streams in 30 s windows to disk (no whole-episode buffers); mastering measures loudness with a streaming BS.1770 meter instead of FFmpeg loudnorm; speaker buses run in parallel
 - [x] Peaks caching (per-take `.peaks.json`); DB indices verified with `EXPLAIN QUERY PLAN` (`tests/test_query_plans.py`, 13 hot queries, no full scans)
 - [x] Crash-resume — `tests/test_crash_kill.py` force-kills a real backend process mid-render and mid-export, restarts it on the same data dir
 - [x] Script tools — search, status/speaker filters, bulk edit (speaker, emotion, engine), "Re-render failed", chapter navigator
 - [x] Project backup/restore (`.podsmith`) and soft-delete purge on startup (30 days)
-- [ ] Real-engine sample: 120 lines on Qwen3 — **blocked**: another app (ComfyUI) holds 15.2 of 16.4 GB VRAM
+- [x] Real-engine sample: 120 lines on Qwen3 (run twice; see Verification log)
+- [x] GPU manager reconciles against measured VRAM (found by the Qwen3 sample: 15.97 GB used vs a 14.5 GB budget)
 
 ## Decisions & deviations
 - 2026-11-21 — **sqlite3 (stdlib) instead of SQLModel.** The schema lives in numbered SQL migrations; SQLModel would duplicate it. Thin data-access functions per domain instead. Rejected: SQLModel (dual schema definitions).
@@ -27,6 +32,7 @@
 - 2026-11-21 — **Windowed streaming mix instead of memmaps.** Memmap buffers still let the OS working set grow to 41 GB on a 2.8 h project; fixed 30 s windows written to WAV keep peak RSS under 1 GB.
 - 2026-11-21 — **Batched synthesis.** Engines may declare `capabilities.batch_size`; the synthesize handler claims up to N−1 more queued lines for the same engine/model and renders them in one `/synthesize_batch` call. Qwen3 declares 4 (≈3.5× throughput, measured with `scripts/bench-qwen3-batch.py` in the previous session; not re-measured this session).
 - 2026-11-21 — **Export folders are per job** (`<created-at>-<name>-<job id suffix>`) and cleared when the job starts, so an export resumed after a crash rewrites its own folder instead of leaving a partial one.
+- 2026-11-21 — **VRAM budget checked against nvidia-smi, not just load-time accounting.** Workers report the memory a model reserves when it loads (weights only). Batched generation holds several GB more in PyTorch's caching allocator, plus a CUDA context per worker, so the first Qwen3 sample ran at 15.97 GB with the manager believing 10.4 GB was used. `GpuManager` now measures real usage (a) before every model load, evicting LRU models until usage + the new model fit, and (b) at most every 5 s when a loaded model is reused, evicting models idle ≥ 60 s. The idle guard stops TTS and QA transcription, which alternate every few seconds, from evicting each other. Rejected: `torch.cuda.empty_cache()` after every batch (hides the working set from the check without lowering the generation peak); a shorter idle guard (would evict Whisper during long cloning batches).
 - 2026-11-21 — **Out-of-order work:** parts of Phase 12 (audiogram export, electron-builder config, first-run wizard FFmpeg install and starter voices) were drafted before Phases 10–11 were complete. They are committed but unverified against Phase 12 acceptance.
 
 ## Pinned versions actually installed
@@ -49,7 +55,7 @@
 | Engine | Installed | VRAM | RTF | Notes |
 |---|---|---|---|---|
 | mock | yes | 0 | – | contract tests pass; declares batch_size 4 |
-| qwen3 | env + weights present on D: | not re-measured | not re-measured | batch_size 4; Phase 10 real-engine sample pending (VRAM occupied) |
+| qwen3 | yes (D:/Podsmith/models) | weights at load: design 4,112 MB, base 3,822 MB; with Whisper and batch-4 generation the card runs at ~12.2 GB (after the reconcile fix) | per-take median 0.70–0.76; wall-clock incl. QA 1.17–1.29 | batch_size 4 (≈90 % of lines batched); load ≈ 32 s per model |
 | voxcpm2, chatterbox, tools | see commit `3f23a5e` | not recorded | not recorded | numbers were never written here; re-measure |
 
 ## Listening checklist for the user
@@ -62,12 +68,23 @@
   - Stress test `uv run --project backend python scripts/stress-2h.py --engine mock` ([qa/stress-mock-1800.json](qa/stress-mock-1800.json)): 1,800 lines → **2 h 49 min** episode (longer than the 2 h target) · render 194 s · export 262 s · **total 459 s** (< 600 s ✔) · **peak RSS 673 MB** (< 6 GB ✔) · **−16.0 LUFS**, −1.45 dBTP (target −16 ±1 ✔). Before this phase's fixes: 945 s, 41 GB.
   - Mix stage profile (2.8 h): place voices 51 s · buses 51 s (parallel; disk-bound on D:) · sum 53 s · master 48 s.
   - Force-kill mid-render and mid-export (`tests/test_crash_kill.py`): resumes, every line ready with exactly 1 take, 1 export record, 1 export folder ✔
-  - `npm run lint` clean · vitest 7/7 · backend pytest 64 passed, 1 deselected (live) · Playwright e2e 2/2.
+  - Real-engine sample, `scripts/stress-2h.py --engine qwen3 --lines 120`, RTX 4080 SUPER (16 GB), ComfyUI closed:
+
+    | Run | Speech audio | Render (incl. QA, retries) | Wall RTF | Per-take RTF (median) | QA pass | Median WER | Peak VRAM | **Projected 2 h render** |
+    |---|---|---|---|---|---|---|---|---|
+    | 1 — before reconcile fix ([json](qa/stress-qwen3-120-run1.json)) | 771 s | 903 s | 1.17 | 0.70 | 113/120 | 5.6 % | 15,974 MB (over budget throughout) | **2 h 21 min** |
+    | 2 — reconcile, first version ([json](qa/stress-qwen3-120.json)) | 755 s | 977 s | 1.29 | 0.76 | 115/120 | 4.8 % | 15,265 MB for 1 s at the design→clone handover, then ~12.2 GB | **2 h 35 min** |
+
+    Both exports at −16.0 LUFS. The run-to-run difference in speed is most likely sampling variance (different take lengths, 13 vs 7 single-line retries); `nvidia-smi` overhead (~50 ms per call, ~9 s per run) explains at most a small part, and is now rate-limited. All QA failures (7 and 5) are random-word lines from the stress script ("Cafes the the melbourne a culture cafes it conversation!"), likely because both Qwen3 and Whisper pull ungrammatical text toward normal English; not yet confirmed on a real script.
+  - 16-line Qwen3 run with the final reconcile ([json](qa/stress-qwen3-16.json)): 16/16 ready, peak 14,082 MB in 1 s samples, 0 samples over budget; the manager logged one measured 15,610 MB moment and evicted the idle design model.
+  - `npm run lint` clean · vitest 7/7 · backend pytest 74 passed, 1 deselected (live) · Playwright e2e 2/2.
 
 ## Known issues / follow-ups
 - npm skipped Electron's postinstall on first install; `scripts/setup.ps1` runs `node node_modules/electron/install.js` if the binary is missing.
 - When launched from VS Code's extension host, `ELECTRON_RUN_AS_NODE` may be set; e2e helpers and `scripts/dev.ps1` strip it.
-- Phase 10 acceptance still open: real-engine 120-line Qwen3 sample (RTF + projected 2-hour render time). Needs the GPU free.
+- VRAM can still exceed the 14.5 GB budget for up to ~60 s after voice design finishes (design model resident while cloning batches run), until the idle guard lets it be evicted. Measured once at 15.6 GB of 16 GB. Possible follow-up: unload the design model when a design job completes.
+- Real-engine renders run at ~1.2–1.3× real time, so a 2-hour episode takes ~2.3–2.6 h to render on Qwen3. That is acceptable for v1, but the per-line QA transcription and retries are the next target (wall-clock RTF 1.17–1.29 vs per-take generation RTF 0.70–0.76, so render takes ~1.4–1.7× the generation time alone).
+- Before running GPU work, check `nvidia-smi`: other apps (ComfyUI) can hold most of the card.
 - Phases 1–9 acceptance evidence (VRAM/RTF per engine, WER numbers, listening packs for phases 5–9) was never recorded; re-run before Phase 12 sign-off.
 - The stress script's cue asset `theme` is not in the asset library, so the music-cue path is exercised only up to the warning; the music bed path is covered by `tests/test_mix.py`.
 - `qa/stress-mock-300.json` is from before the mixer rewrite (peak RSS reads 0 because of an older measuring bug); left untracked.

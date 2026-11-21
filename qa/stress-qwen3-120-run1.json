@@ -1,0 +1,34 @@
+{
+  "engine": "qwen3",
+  "lines_requested": 120,
+  "import_s": 0.01,
+  "lines_inserted": 122,
+  "render_queued": 120,
+  "render_s": 903.2,
+  "lines_ready": 113,
+  "lines_failed": [
+    "qa_failed",
+    "qa_failed",
+    "qa_failed",
+    "qa_failed",
+    "qa_failed",
+    "qa_failed",
+    "qa_failed"
+  ],
+  "timeline_s": 791.4,
+  "export_s": 22.5,
+  "export_status": "done",
+  "mix": {
+    "duration_ms": 791976,
+    "lufs": -16.0,
+    "true_peak": -1.25,
+    "target_lufs": -16.0,
+    "target_tp": -1.0,
+    "warnings": [
+      "Cue asset 'theme' not found in the asset library"
+    ]
+  },
+  "total_s": 1060.8,
+  "peak_rss_mb": 593.0,
+  "threads": 10
+}
