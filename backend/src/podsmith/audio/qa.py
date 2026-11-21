@@ -10,7 +10,7 @@ import numpy as np
 
 from .io import clipping_ratio, longest_internal_silence_ms
 
-TAG_RE = re.compile(r"\[/?[a-z][a-z ]*\]", re.I)
+TAG_RE = re.compile(r"\[[^\[\]]*\]")  # non-verbal tags and delivery cues alike are not spoken
 
 _ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
          "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
@@ -35,7 +35,7 @@ def number_to_words(n: int) -> str:
 
 
 def spoken_text(text: str) -> str:
-    """Strip non-verbal tags so QA compares only words meant to be spoken."""
+    """Strip non-verbal tags and delivery cues so QA compares only words meant to be spoken."""
     return " ".join(TAG_RE.sub(" ", text).split())
 
 

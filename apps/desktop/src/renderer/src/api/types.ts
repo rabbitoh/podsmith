@@ -32,6 +32,8 @@ export const EMOTIONS: Emotion[] = [
 ]
 
 export const NONVERBAL_TAGS = ['laugh', 'chuckle', 'sigh', 'gasp', 'cough', 'clears throat', 'groan', 'sniff', 'crying', 'shush', 'breath', 'hmm'] as const
+/** Common delivery cues offered in the editor's [ menu (any free text works too, e.g. [slower, deliberate]). */
+export const DELIVERY_CUES = ['slower', 'faster', 'pause', 'long pause', 'beat', 'deliberate', 'excited', 'very excited', 'whispering', 'serious', 'warm', 'sad', 'calm', 'playful', 'sarcastic'] as const
 
 export interface Delivery {
   emotion?: Emotion

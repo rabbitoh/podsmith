@@ -12,6 +12,7 @@ JACK (excited, 0.8): No way, you actually did it? [laugh]
 MIA (bc): yeah
 JACK (over -300ms): Hang on—
 MIA (gap 800ms): So… where do we start?
+JACK: [slower, deliberate] At the beginning. [pause] [excited] And then we go big!
 {sfx: door-creak}
 {pause: 1.5s}
 ```
@@ -30,7 +31,31 @@ NAME (modifiers): text
   `Narrator`.
 - **Non-verbal tags** go inline in square brackets: `[laugh]`, `[chuckle]`, `[sigh]`, `[gasp]`, `[cough]`,
   `[clears throat]`, `[groan]`, `[sniff]`, `[crying]`, `[shush]`, `[breath]`, `[hmm]`, `[whisper]`. Engines that
-  can't voice a tag drop it and warn you.
+  can't voice a tag drop it and warn you. Any other bracket is a delivery cue (below).
+
+### Delivery cues
+
+Anything else in square brackets is a **delivery cue**: a quick way to say how the next words should sound. Cues are
+never spoken, and they don't appear in captions or transcripts.
+
+```text
+MIA: [slower, deliberate] Take your time. [pause] Think it over. [very excited] Then go for it!
+```
+
+A cue applies to the text after it, until the next cue or the end of the line, so one line can change delivery
+partway through. It sits on top of the line's modifiers: `MIA (calm): [faster] …` is calm *and* faster. A `[pause]`
+keeps the current delivery. Several cues can share a bracket, separated by commas or "and".
+
+| Cue | Effect | Engines |
+|---|---|---|
+| Pace: `slower`, `slow`, `very slow`, `faster`, `quickly`, `rushed`, `a bit slower`, `speed 1.2` | Speaking rate | All |
+| Emotion: `happy`, `excited`, `sad`, `angry`, `nervous`, `surprised`, `calm`, `serious`, `sarcastic`, `whispering`, `warm`, `playful` (and forms like `sadly`, `furious`, `teasing`) | Emotion; `very`, `really`, `slightly`, `a bit`, `somewhat` set the strength | VoxCPM2, Chatterbox |
+| Pause: `pause` (0.5 s), `beat` (0.4 s), `short pause`, `long pause` (1.2 s), `dramatic pause`, `pause 1.5s` | Silence at that point | All |
+| Anything else: `deliberate`, `leaning in`, `conspiratorial`, `like telling a secret` | Free-text direction | VoxCPM2 |
+
+`deliberate`, `measured` and `thoughtful` also slow the pace slightly, and `urgent` and `breathless` speed it up, so
+they have an effect on every engine. Where an engine can't follow an emotion or direction, the line still renders and
+shows a warning. In the editor, typing `[` offers common cues next to the non-verbal tags.
 
 ### Modifiers
 

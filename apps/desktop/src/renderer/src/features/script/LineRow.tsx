@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { Line, Speaker } from '../../api/types'
-import { NONVERBAL_TAGS } from '../../api/types'
+import { DELIVERY_CUES, NONVERBAL_TAGS } from '../../api/types'
 import { Icon } from '../../components/icons'
 import { Badge, IconButton, Spinner, cx } from '../../components/ui'
 import type { LineFields } from '../project/useScript'
@@ -78,7 +78,8 @@ function LineRowImpl(p: Props) {
     commitTimer.current = setTimeout(() => commit(value), 700)
   }
 
-  const tagOptions = NONVERBAL_TAGS.filter((t) => t.startsWith(tagMenu.filter.toLowerCase()))
+  const tagOptions: string[] = [...NONVERBAL_TAGS, ...DELIVERY_CUES].filter((t) => t.startsWith(tagMenu.filter.toLowerCase()))
+  const isCue = (t: string): boolean => (DELIVERY_CUES as readonly string[]).includes(t)
 
   const insertTag = (tag: string): void => {
     const el = ta.current
@@ -250,7 +251,7 @@ function LineRowImpl(p: Props) {
               className="w-full bg-transparent resize-none outline-none leading-6 py-0.5 text-[14px] overflow-hidden"
             />
             {tagMenu.open && tagOptions.length > 0 && (
-              <ul className="absolute z-20 left-0 top-full mt-1 bg-surface-3 border border-border rounded-md shadow-xl py-1 w-44" role="listbox">
+              <ul className="absolute z-20 left-0 top-full mt-1 bg-surface-3 border border-border rounded-md shadow-xl py-1 w-52 max-h-64 overflow-auto" role="listbox">
                 {tagOptions.map((t, i) => (
                   <li
                     key={t}
@@ -260,9 +261,10 @@ function LineRowImpl(p: Props) {
                       e.preventDefault()
                       insertTag(t)
                     }}
-                    className={cx('px-2.5 py-1 text-sm cursor-pointer', i === tagMenu.index ? 'bg-accent/20 text-accent' : '')}
+                    className={cx('px-2.5 py-1 text-sm cursor-pointer flex items-center', i === tagMenu.index ? 'bg-accent/20 text-accent' : '', isCue(t) && i !== tagMenu.index && 'text-info')}
                   >
-                    [{t}]
+                    <span className="flex-1">[{t}]</span>
+                    {isCue(t) && <span className="text-[10px] text-faint">cue</span>}
                   </li>
                 ))}
               </ul>

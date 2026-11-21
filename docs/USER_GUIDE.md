@@ -79,6 +79,10 @@ The **Script** tab is a list of lines. Each line has a speaker, text and a statu
 - **Enter** adds a line, **Tab** / **Shift+Tab** switches the speaker, **Alt+↑/↓** moves a line.
 - Type **[** to insert a non-verbal sound such as `[laugh]`, `[sigh]` or `[gasp]`. Engines that can't voice a tag
   drop it and tell you.
+- Write **delivery cues** in square brackets right in the text: `[slower, deliberate] Take your time. [pause]
+  [very excited] Then go for it!` Pace and pauses work with every engine; emotions with VoxCPM2 and Chatterbox; any
+  other words become a direction for VoxCPM2. A cue lasts until the next cue or the end of the line and is never
+  spoken. See [the script format](SCRIPT_FORMAT.md#delivery-cues) for the full list.
 - The **Inspector** on the right sets the selected line's emotion, intensity, speed, a free-text direction ("leaning
   in, conspiratorial"), the gap before it or an overlap with the previous line, the engine and the seed, and shows its
   takes and quality report.

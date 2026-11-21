@@ -10,7 +10,8 @@ TAG_RE = re.compile(r"\[(/?)([a-zA-Z][a-zA-Z ]*)\]")
 
 
 def find_tags(text: str) -> list[str]:
-    return [m.group(2).strip().lower() for m in TAG_RE.finditer(text) if not m.group(1)]
+    """Non-verbal tags in the text (delivery cues such as ``[slow]`` are not tags)."""
+    return [n for m in TAG_RE.finditer(text) if not m.group(1) and (n := m.group(2).strip().lower()) in UNIFIED_TAGS]
 
 
 def map_tags(text: str, native: dict[str, str]) -> tuple[str, list[str]]:
@@ -20,6 +21,9 @@ def map_tags(text: str, native: dict[str, str]) -> tuple[str, list[str]]:
     lists "whisper"; otherwise the markers are removed and the words kept.
     Returns (text_for_engine, dropped_tag_names).
     """
+    from ..script.cues import strip_cues  # delivery cues ([slower, deliberate]) are never spoken
+
+    text = strip_cues(text)
     dropped: list[str] = []
 
     def repl(m: re.Match[str]) -> str:

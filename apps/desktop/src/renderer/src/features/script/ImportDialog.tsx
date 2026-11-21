@@ -11,6 +11,7 @@ MIA: G'day and welcome back to the show.
 JACK (excited, 0.8): No way, you actually did it? [laugh]
 MIA (bc): yeah
 JACK (over -300ms): Hang on—
+MIA: [slower, deliberate] Okay. [pause] Let's start at the beginning.
 {pause: 1s}
 MIA: So… where do we start?`
 
@@ -89,7 +90,7 @@ export function ImportDialog({ pid, open, onClose, afterId, hasLines }: { pid: s
         <div className="flex flex-col gap-3">
           <p className="text-sm text-muted">
             Paste a script (<span className="mono">NAME: text</span> per line) or choose a .txt, .md or .docx file. Directions like{' '}
-            <span className="mono">(excited, 0.8)</span>, tags like <span className="mono">[laugh]</span>, <span className="mono">(over -300ms)</span>,{' '}
+            <span className="mono">(excited, 0.8)</span>, tags like <span className="mono">[laugh]</span>, cues like <span className="mono">[slower, deliberate]</span>, <span className="mono">(over -300ms)</span>,{' '}
             <span className="mono">(bc)</span>, <span className="mono"># Chapter</span> and <span className="mono">{'{pause: 1s}'}</span> are understood.
           </p>
           <Textarea rows={12} value={text} onChange={(e) => { setText(e.target.value); setFileData(null); setFilename(null) }} placeholder={EXAMPLE} className="mono text-xs" />

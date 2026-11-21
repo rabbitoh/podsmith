@@ -26,8 +26,10 @@ def pick_engine(line: dict[str, Any], speaker: dict[str, Any] | None, voice: dic
     base = base_engine(line, speaker, voice)
     if line.get("engine_override") or not project_settings.get("smart_routing"):
         return base
+    from ..script.cues import first_patch
+
     tags = set(find_tags(line.get("text", "")))
-    delivery = line.get("delivery") or {}
+    delivery = {**(line.get("delivery") or {}), **first_patch(line.get("text", ""))}
     expressive = (delivery.get("emotion") or "neutral") != "neutral" and float(delivery.get("intensity", 0.5)) >= 0.5
 
     def supports(engine_id: str, need_tags: set[str], need_emotion: bool) -> bool:

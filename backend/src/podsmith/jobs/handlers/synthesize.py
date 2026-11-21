@@ -24,6 +24,7 @@ from ...engines.routing import pick_engine
 from ...engines.tags import map_tags
 from ...errors import PodsmithError
 from ...events import bus
+from ...script import cues as cuemod
 from ...services import Services
 from ...util.hashing import sha256_obj
 from ...util.ids import new_id
@@ -48,39 +49,34 @@ def synthesize_text(s: Services, engine_id: str, voice: VoiceRef, text: str, del
     caps = manifest.capabilities
     if not caps.clone:
         raise PodsmithError("ENGINE_NO_CLONE", f"{manifest.name} cannot render cloned voices", 400)
-    d = dmod.normalize(delivery_raw, defaults)
-    d_engine, post_speed = dmod.split_speed(d, caps)
-    engine_text, dropped = map_tags(text, caps.nonverbal_tags)
-    warnings = [f"tag [{t}] not supported by {manifest.name}; dropped" for t in dropped]
-    warnings += dmod.delivery_warnings(d, caps)
+    plans, warnings, d, post_speed = plan_chunks(text, delivery_raw, defaults, caps, manifest.name)
     model = clone_model(s, engine_id)
     client = s.gpu.ensure(engine_id, model)
     tmp_dir = out_path.parent / ".raw"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    chunks = split_sentences(engine_text, caps.max_chars) or [engine_text]
-    pieces: list[np.ndarray] = []
+    pieces: list[tuple[np.ndarray, int]] = []
     t0 = time.time()
     engine_warnings: list[str] = []
-    for i, chunk in enumerate(chunks):
+    for i, cp in enumerate(plans):
         if check:
             check()
         raw = tmp_dir / f"{out_path.stem}_{i}.wav"
-        res = client.synthesize(SynthRequest(text=chunk, voice=voice, delivery=d_engine, seed=seed + i, model=model,
-                                             params=params or {}, out_path=str(raw)))
+        res = client.synthesize(SynthRequest(text=cp.text, voice=voice, delivery=cp.delivery, seed=seed + i,
+                                             model=model, params=params or {}, out_path=str(raw)))
         engine_warnings += res.warnings
         ingested = tmp_dir / f"{out_path.stem}_{i}_48k.wav"
-        aio.ingest(raw, ingested, speed=post_speed)
+        aio.ingest(raw, ingested, speed=cp.post_speed)
         x, _ = aio.read(ingested)
         x, _, _ = aio.trim_silence(x, aio.SR, 40)
-        pieces.append(x)
+        pieces.append((x, cp.pause_before_ms))
         _move_mock_sidecar(raw, ingested)
         raw.unlink(missing_ok=True)
     elapsed = time.time() - t0
-    audio = aio.crossfade_concat(pieces, aio.SR, 60) if len(pieces) > 1 else pieces[0]
+    audio = join_pieces(pieces)
     audio = aio.fade(audio, aio.SR, 5, 5)
     audio, gain = level_to(audio, aio.SR, -20.0, 6.0)
     aio.write(out_path, audio)
-    _merge_mock_sidecars(tmp_dir, out_path, len(chunks))
+    _merge_mock_sidecars(tmp_dir, out_path, len(plans))
     for p in tmp_dir.glob(f"{out_path.stem}_*"):
         p.unlink(missing_ok=True)
     dur_ms = int(len(audio) * 1000 / aio.SR)
@@ -90,6 +86,68 @@ def synthesize_text(s: Services, engine_id: str, voice: VoiceRef, text: str, del
     return {"duration_ms": dur_ms, "warnings": warnings, "model": model, "engine_version": manifest.version,
             "delivery": d.model_dump(), "post_speed": post_speed, "elapsed_s": elapsed,
             "rtf": elapsed / max(0.001, dur_ms / 1000), "audio": audio, "gain_db": gain}
+
+
+@dataclass
+class ChunkPlan:
+    text: str
+    delivery: Any  # engine-side Delivery (speed may be moved to post-processing)
+    post_speed: float
+    pause_before_ms: int = 0
+
+
+def plan_chunks(text: str, delivery_raw: dict[str, Any] | None, defaults: dict[str, Any] | None, caps: Any,
+                engine_name: str) -> tuple[list[ChunkPlan], list[str], Any, float]:
+    """Split a line at its delivery cues ([slower, deliberate], [pause] …), then into engine-sized chunks.
+
+    Returns the chunks, warnings, the delivery of the first stretch (recorded on the take) and the overall speed
+    (weighted by text length, for QA's speaking-rate checks)."""
+    segs = cuemod.segments(text) or [cuemod.Segment(text, {}, 0)]
+    plans: list[ChunkPlan] = []
+    warnings: list[str] = []
+    first = None
+    weighted, total = 0.0, 0
+    for seg in segs:
+        d = dmod.normalize({**(delivery_raw or {}), **seg.patch}, defaults)
+        first = first or d
+        d_engine, post_speed = dmod.split_speed(d, caps)
+        seg_text, dropped = map_tags(seg.text, caps.nonverbal_tags)
+        for w in [f"tag [{t}] not supported by {engine_name}; dropped" for t in dropped] + dmod.delivery_warnings(d, caps):
+            if w not in warnings:
+                warnings.append(w)
+        weighted += d.speed * max(1, len(seg_text))
+        total += max(1, len(seg_text))
+        pause = seg.pause_before_ms
+        for chunk in split_sentences(seg_text, caps.max_chars) or [seg_text]:
+            plans.append(ChunkPlan(chunk, d_engine, post_speed, pause))
+            pause = 0
+    if any(cp.text.strip() for cp in plans):  # drop stretches that were only tags the engine can't voice
+        kept: list[ChunkPlan] = []
+        carry = 0
+        for cp in plans:
+            if cp.text.strip():
+                cp.pause_before_ms += carry
+                carry = 0
+                kept.append(cp)
+            else:
+                carry += cp.pause_before_ms
+        plans = kept
+    return plans, warnings, first, weighted / max(1, total)
+
+
+def join_pieces(pieces: list[tuple[np.ndarray, int]]) -> np.ndarray:
+    """Crossfade consecutive chunks; where a cue asked for a pause, insert that much silence instead."""
+    out: np.ndarray | None = None
+    for x, pause_ms in pieces:
+        gap = np.zeros(int(aio.SR * pause_ms / 1000), dtype=x.dtype)
+        if out is None:
+            out = np.concatenate([gap, x]) if pause_ms else x
+        elif pause_ms:
+            out = np.concatenate([aio.fade(out, aio.SR, 0, 20), gap, aio.fade(x, aio.SR, 20, 0)])
+        else:
+            out = aio.crossfade_concat([out, x], aio.SR, 60)
+    assert out is not None
+    return out
 
 
 def _move_mock_sidecar(raw: Path, ingested: Path) -> None:
@@ -288,7 +346,7 @@ def save_take(s: Services, p: Prep, best: dict[str, Any]) -> dict[str, Any]:
 
 def _batchable(s: Services, p: Prep) -> bool:
     caps = s.registry.manifest(p.engine_id).capabilities
-    if caps.batch_size <= 1 or p.force:
+    if caps.batch_size <= 1 or p.force or cuemod.has_cues(p.line["text"]):
         return False
     d = dmod.normalize(p.line.get("delivery"), p.voice.get("default_delivery"))
     _, post_speed = dmod.split_speed(d, caps)

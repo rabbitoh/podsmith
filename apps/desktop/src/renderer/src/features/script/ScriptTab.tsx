@@ -292,7 +292,7 @@ export function ScriptTab({ pid, project }: { pid: string; project: Project }) {
               }
             >
               Type lines and pick who says them. <span className="mono text-xs">Enter</span> adds a line, <span className="mono text-xs">Tab</span> switches speaker,{' '}
-              <span className="mono text-xs">[</span> inserts a laugh or sigh, <span className="mono text-xs">Ctrl+Enter</span> renders and plays.
+              <span className="mono text-xs">[</span> inserts a laugh or a delivery cue like <span className="mono text-xs">[slower, deliberate]</span>, <span className="mono text-xs">Ctrl+Enter</span> renders and plays.
             </Empty>
           )}
           <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
