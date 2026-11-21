@@ -3,9 +3,10 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage, getConnection } from '../../api/client'
 import { useLines, useSpeakers } from '../../api/hooks'
-import type { Line, LineStatus, Project } from '../../api/types'
+import { useEngines } from '../../api/queries'
+import { EMOTIONS, type Emotion, type Line, type LineStatus, type Project } from '../../api/types'
 import { Icon } from '../../components/icons'
-import { Button, Chip, Empty, IconButton, Input, Spinner, cx } from '../../components/ui'
+import { Button, Chip, Empty, IconButton, Input, Select, Spinner, cx } from '../../components/ui'
 import { usePlayer } from '../../audio/player'
 import { toast } from '../../stores/ui'
 import { flushScript, useScript, type Op } from '../project/useScript'
@@ -14,6 +15,7 @@ import { CastPanel } from './CastPanel'
 import { Inspector } from './Inspector'
 import { LineRow } from './LineRow'
 import { ImportDialog } from './ImportDialog'
+import { bulkUpdateOps, chapterIndex, type BulkPatch } from './bulk'
 
 type Filter = 'all' | 'unrendered' | 'failed' | string
 
@@ -147,9 +149,22 @@ export function ScriptTab({ pid, project }: { pid: string; project: Project }) {
     return c
   }, [all])
 
-  const bulkSpeaker = (speakerId: string): void => {
-    script.apply([...multi].map((id) => ({ op: 'update', id, speaker_id: speakerId }) as Op))
-    setMulti(new Set())
+  const engines = useEngines()
+  const cloneEngines = (engines.data ?? []).filter((e) => e.capabilities?.clone && e.kind !== 'tools')
+  const chapters = useMemo(() => chapterIndex(all), [all])
+
+  const bulk = (patch: BulkPatch): void => {
+    const ops = bulkUpdateOps(all, multi, patch)
+    if (ops.length) script.apply(ops)
+  }
+
+  const jumpToChapter = (id: string): void => {
+    // clear search/filters so the chapter marker is in the list, then scroll to it
+    setQuery('')
+    setFilter('all')
+    setSelected(id)
+    const i = all.findIndex((l) => l.id === id)
+    if (i >= 0) requestAnimationFrame(() => virt.scrollToIndex(i, { align: 'start' }))
   }
 
   return (
@@ -177,6 +192,15 @@ export function ScriptTab({ pid, project }: { pid: string; project: Project }) {
             </Chip>
           ))}
           <div className="flex-1" />
+          {chapters.length > 0 && (
+            <Select
+              ariaLabel="Jump to chapter"
+              className="h-8 w-44"
+              value=""
+              onChange={(v) => v && jumpToChapter(v)}
+              options={[{ value: '', label: `Chapters (${chapters.length})…` }, ...chapters.map((c) => ({ value: c.id, label: `${c.title} · ${c.lineCount}` }))]}
+            />
+          )}
           {counts.qa_failed > 0 && (
             <Button size="sm" variant="ghost" onClick={() => render.mutate(all.filter((l) => l.status === 'qa_failed').map((l) => l.id))}>
               Re-render failed
@@ -203,10 +227,28 @@ export function ScriptTab({ pid, project }: { pid: string; project: Project }) {
             <span>{multi.size} lines selected</span>
             <span className="text-muted">Set speaker:</span>
             {spk.map((s) => (
-              <Chip key={s.id} onClick={() => bulkSpeaker(s.id)}>
+              <Chip key={s.id} onClick={() => bulk({ speaker_id: s.id })}>
                 {s.name}
               </Chip>
             ))}
+            <Select
+              ariaLabel="Set emotion for selected lines"
+              className="h-7 w-32"
+              value=""
+              onChange={(v) => v && bulk({ emotion: v as Emotion })}
+              options={[{ value: '', label: 'Emotion…' }, ...EMOTIONS.map((e) => ({ value: e, label: e }))]}
+            />
+            <Select
+              ariaLabel="Set engine for selected lines"
+              className="h-7 w-40"
+              value=""
+              onChange={(v) => v && bulk({ engine_override: v === 'default' ? '' : v })}
+              options={[
+                { value: '', label: 'Engine…' },
+                { value: 'default', label: 'Speaker default' },
+                ...cloneEngines.map((e) => ({ value: e.id, label: e.name, disabled: !(e.status === 'available' || e.status === 'running') }))
+              ]}
+            />
             <Button size="sm" onClick={() => render.mutate([...multi])}>
               Render selected
             </Button>
