@@ -223,3 +223,26 @@ def test_design_uses_sample_line_and_variation(api: Api) -> None:
     bad = api.raw("POST", "/voices/design", json={"description": "A calm narrator voice", "engine": "mock",
                                                   "variation": "chaotic"})
     assert bad.status_code == 422
+
+
+def test_eight_speakers_render_and_export_flac_m4a(api: Api) -> None:
+    names = ["MIA", "JACK", "PRIYA", "TOM", "ANA", "LEO", "SOPHIE", "RAJ"]
+    voice = design_voice(api, "Cast")
+    p = api.post("/projects", {"name": "Big cast", "type": "podcast",
+                               "speakers": [{"name": n, "voice_id": voice} for n in names]})
+    script = "\n".join(f"{n}: Hello, this is {n.title()} speaking on the panel today." for n in names)
+    api.post(f"/projects/{p['id']}/import-script/json", {"content": script, "commit": True})
+    api.post(f"/projects/{p['id']}/render", {})
+    api.wait_idle(p["id"], timeout=180)
+    tl = api.get(f"/projects/{p['id']}/timeline")
+    speaker_tracks = [t for t in tl["tracks"] if t["kind"] == "speaker"]
+    assert len(speaker_tracks) == 8 and len({c["track"] for c in tl["clips"]}) == 8
+    job = api.post(f"/projects/{p['id']}/export", {"options": {"formats": ["flac", "m4a"], "chapters": False,
+                                                              "subtitles": [], "transcript": [], "stems": False}})
+    done = api.wait_job(job["job_id"], timeout=180)
+    assert done["status"] == "done", done
+    for out in done["result"]["outputs"]:
+        info = ffmpeg.probe(out["path"])
+        assert float(info["format"]["duration"]) > 5
+    codecs = {ffmpeg.probe(o["path"])["streams"][0]["codec_name"] for o in done["result"]["outputs"]}
+    assert codecs == {"flac", "aac"}
