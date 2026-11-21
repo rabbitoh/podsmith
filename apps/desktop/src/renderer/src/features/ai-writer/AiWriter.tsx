@@ -9,6 +9,7 @@ import { Icon } from '../../components/icons'
 import { Badge, Button, Chip, ErrorBox, Field, IconButton, Input, Progress, Section, Select, Slider, Spinner, Textarea } from '../../components/ui'
 import { toast, useUi } from '../../stores/ui'
 import { PROVIDERS, defaultModel, useLocalModels } from '../settings/llmProviders'
+import { AiCast } from './AiCast'
 
 interface PresetInfo {
   label: string
@@ -178,19 +179,7 @@ export default function AiWriter({ pid, onDone }: { pid: string; onDone: () => v
             </div>
           </Section>
           <Section title="Cast">
-            {spk.length === 0 ? (
-              <div className="text-sm text-warning">Add speakers in the Script tab first.</div>
-            ) : (
-              <div className="flex flex-col gap-1.5 text-sm">
-                {spk.map((s) => (
-                  <div key={s.id} className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
-                    <span className="font-medium">{s.name}</span>
-                    <span className="text-xs text-faint truncate">{s.persona || 'no persona — set one in the cast panel'}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            <AiCast pid={pid} speakers={spk} wanted={presetList[brief.preset]?.speakers} />
           </Section>
         </div>
 

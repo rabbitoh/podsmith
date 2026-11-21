@@ -44,6 +44,7 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 - [x] Per-voice character effects (presets, pitch, body size, reverb) on derived takes; preview in the voice drawer; kept through voice export/import and project restore (`test_effects.py` 4/4, e2e `effects.spec`)
 - [x] Self-test fix: design-only engines pass by designing a usable voice
 - [x] AI writer: LM Studio and Unsloth Studio via one OpenAI-compatible provider (`ai/providers/openai_compat.py`); Unsloth key stored with DPAPI like the Anthropic key; GPU guard covers all local writers (`test_ai_openai_compat.py` 10/10, fake server). Not yet tried against a live server.
+- [x] AI writer cast is editable in place (add, rename, voice, persona, remove) instead of a read-only list that pointed to the Script tab; warns when the format wants more speakers (e2e `ai-cast.spec`)
 
 ## Task log (Phase 12, complete)
 - [x] Audiogram MP4 export with aspect presets and a time range; Social clip preset
