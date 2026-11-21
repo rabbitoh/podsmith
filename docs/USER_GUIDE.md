@@ -1,0 +1,200 @@
+# Podsmith user guide
+
+Podsmith clones and designs voices and turns scripts into finished podcasts, dialogues and social clips. Everything
+runs on your own computer and GPU: nothing you record or write is uploaded, except text you choose to send to the
+Claude API when you use the AI writer with Claude.
+
+- [First run](#first-run)
+- [Voices](#voices): [clone from audio](#clone-a-voice-from-audio) · [design from a description](#design-a-voice-from-a-description) · [manage](#manage-voices)
+- [Projects and scripts](#projects-and-scripts): [write](#write-a-script) · [import](#import-a-script) · [AI writer](#ai-script-writer)
+- [Rendering](#rendering) · [Scenes (MOSS-TTSD)](#scenes-render-a-block-of-lines-at-once)
+- [Timeline](#timeline) · [Mix](#mix-music-sfx-and-mastering) · [Export](#export)
+- [Settings](#settings) · [Keyboard shortcuts](#keyboard-shortcuts) · [Responsible use](#responsible-use)
+
+---
+
+## First run
+
+The setup wizard opens the first time you start Podsmith.
+
+1. **Data folder:** where voices, projects, Python environments and AI models live. Models need 15–60 GB depending on
+   the engines you choose, so pick a drive with space (the default is `D:\Podsmith` when you have a D: drive).
+2. **System check:** confirms your NVIDIA GPU and FFmpeg. If FFmpeg is missing, **Install FFmpeg** runs
+   `winget install Gyan.FFmpeg.Shared` for you.
+3. **Choose speech engines:** each shows its download size and licence. All are licensed for commercial use.
+   - **Qwen3-TTS** (recommended): voice design and cloning.
+   - **Tools** (recommended): transcription, cleanup and quality checks. Most features need it.
+   - **VoxCPM2:** expressive cloning with emotion control.
+   - **Chatterbox:** cloning with laughs, sighs and other non-verbal sounds. Its audio carries Resemble AI's inaudible
+     PerTh watermark.
+   - **MOSS-TTSD (experimental):** renders whole multi-speaker scenes at once (~24 GB).
+4. **Installing:** each engine gets its own Python environment, downloads its models and runs a self-test. Press
+   **Hear self-test** to listen. This can take a while the first time; you can add or remove engines later in
+   **Settings → Engines**.
+5. **Starter voices (optional):** Podsmith designs four voices to get you going.
+
+## Voices
+
+Open **Voices** in the sidebar. Each voice card shows whether it was cloned or designed, its consent record, default
+engine and tags, with a preview to play.
+
+### Clone a voice from audio
+
+**Voices → Clone a voice**
+
+1. **Voice source:** drop a WAV, MP3, M4A or FLAC file (3 seconds to 10 minutes), or record from your microphone. The
+   recorder shows prompts to read and a level meter. 10–30 seconds of clean, natural speech works best.
+2. **Consent:** say whose voice it is (yours, someone who gave permission, or a licensed recording) and add an optional
+   note. Podsmith records this with the voice.
+3. **Clean up:** Podsmith denoises, can isolate the voice from music, trims silence and evens out the level. Compare
+   **Before / after**, switch steps on or off, and drag on the waveform to choose the best stretch as the reference
+   clip.
+4. **Transcript:** filled in automatically. Correct any mistakes; an accurate transcript improves the clone.
+5. **Save:** name the voice and set its accent, default engine and tags.
+
+### Design a voice from a description
+
+**Voices → Design a voice**
+
+1. Describe the voice, for example *"relaxed Australian man in his 40s, warm gravelly voice, laid-back pace"*. Chips
+   for age, gender, accent and style help; **Extra details** adds anything else.
+2. Choose the engine and press **Generate**. You get three candidates.
+3. Play them, regenerate if none fit, and **Save this voice** on the one you like.
+
+### Manage voices
+
+Click a voice to open its details. You can rename it, edit its transcript, accent, tags and default engine, duplicate
+it, delete it (after a confirmation that names the voice), and export it as a `.podsmith-voice` file to use on
+another machine (**Voices → Import** brings it back). Any voice works with every installed engine that can clone.
+
+## Projects and scripts
+
+**Projects → New project:** name it, choose a type (podcast, dialogue, narration…) and add up to 8 speakers, each with
+a voice. You can change the cast any time in the **Cast** panel on the left of the Script tab.
+
+### Write a script
+
+The **Script** tab is a list of lines. Each line has a speaker, text and a status dot (draft, queued, ready, failed).
+
+- **Enter** adds a line, **Tab** / **Shift+Tab** switches the speaker, **Alt+↑/↓** moves a line.
+- Type **[** to insert a non-verbal sound such as `[laugh]`, `[sigh]` or `[gasp]`. Engines that can't voice a tag
+  drop it and tell you.
+- The **Inspector** on the right sets the selected line's emotion, intensity, speed, a free-text direction ("leaning
+  in, conspiratorial"), the gap before it or an overlap with the previous line, the engine and the seed, and shows its
+  takes and quality report.
+- **Search** (Ctrl+F), filter by status or speaker, and jump to a chapter with the **Chapters** menu.
+- Select several lines (Ctrl+click or Shift+click) to set their speaker, emotion or engine in one go, render them,
+  delete them, or render them as a scene.
+- Undo/redo (Ctrl+Z / Ctrl+Y) covers every edit, and the script saves automatically.
+
+### Import a script
+
+**Import** accepts plain text, Markdown and Word (`.docx`) files in the [Podsmith script format](SCRIPT_FORMAT.md),
+including plain `NAME: text` scripts from anywhere. If the script names speakers who aren't in your cast, a mapping
+dialog lets you match each one to a cast member or add a new speaker with a voice. Lines Podsmith can't parse are
+still imported, as plain text, with a warning. **Export** (.txt / .docx) writes the same format back out.
+
+### AI script writer
+
+The **AI writer** tab drafts a script from your sources.
+
+1. **Sources:** a topic or brief, article URLs, and PDF, Word, text or Markdown files.
+2. **Brief:** a format preset, a length from 30 seconds to 2 hours, tone, audience and extra instructions. The cast
+   comes from the project.
+3. **Writer:** Claude (needs an API key in **Settings → AI script writer**) or a local Ollama model.
+4. **Outline:** Podsmith proposes an episode title, summary and segments. Edit titles, minutes, goals and key points;
+   reorder or delete segments.
+5. **Generate:** each segment is written into the Script tab with progress shown per segment.
+
+## Rendering
+
+**Render** (top bar) queues every line that is new or changed. Lines render in the background with progress and an
+estimated finish time in the **Jobs** drawer, and the queue carries on after you close and reopen Podsmith. Only
+changed lines re-render.
+
+Every take is checked automatically: Podsmith transcribes it and compares it with your script, and checks speed,
+silences and clipping. Bad takes are retried with a new seed; lines that still fail are marked **Failed** with the
+reason. **Re-render failed** retries them all. **Ctrl+R** renders a line again with a new seed; earlier takes stay in
+the Inspector so you can switch back.
+
+### Scenes: render a block of lines at once
+
+With MOSS-TTSD installed, you can render a run of spoken lines (up to 5 speakers, about 10 minutes) in a single pass
+for more natural turn-taking. Select the lines and press **Render as scene**; if the button is greyed out, hover over
+it to see why (the lines must be next to each other and every speaker needs a voice).
+
+The **Scenes** strip above the script shows each scene's status and quality score. A finished scene replaces its
+lines on the timeline. If you later edit any of those lines, the scene is marked **Out of date** and the lines go back
+to their own takes until you render it again. Remove a scene to return to per-line takes. MOSS ignores non-verbal tags
+and emotion settings.
+
+## Timeline
+
+The **Timeline** tab shows one track per speaker, plus Scenes, Music and SFX.
+
+- **Play** from the start or double-click a clip to play from there. **J / K / L** shuttle; zoom with the slider.
+- Drag a clip to move it, drag its edges to trim, and right-click for regenerate, takes and pin/unpin.
+- Backchannels ("mm-hm", "yeah") sit over the line they react to. Overlaps are marked with ⤺.
+- Lines inside a scene show dotted and can't be dragged: the scene's audio sets their timing.
+
+## Mix: music, SFX and mastering
+
+The **Mix** tab adds music and sound effects and sets the final sound.
+
+- Import music and SFX into the asset browser, then place them on the timeline. Each item has gain, fade in/out,
+  loop, and **duck** (lower the music automatically under speech).
+- Script cues such as `{music: theme fade=2s}` place assets by name.
+- **Mix settings** set the pace, room tone and speaker processing. **Mixdown preview** renders the full mix so you can
+  listen before exporting.
+
+## Export
+
+The **Export** tab writes the finished episode.
+
+- **Presets:** Podcast MP3, Master WAV (24-bit), Full package, Stems only, Subtitles & transcript, Social clip.
+- **Audio:** MP3, WAV, FLAC and M4A; loudness target (Podcast −16 LUFS stereo / −19 LUFS mono, Spotify/YouTube −14,
+  Broadcast −23, or custom); MP3 bitrate; stereo or mono; embedded chapters; stems per speaker.
+- **Text & video:** SRT/VTT subtitles (optionally with speaker labels), a transcript (TXT, Markdown or Word, with
+  optional timestamps), and an **audiogram** MP4 for social media in 9:16, 1:1 or 16:9 with a waveform and
+  word-by-word captions. Choose a time range for short clips.
+- **Episode details:** show name, author, episode number and comment are written into the file's tags, with the cover
+  image if the project has one.
+
+Exports go to the project's `exports` folder; **Open folder** shows them and **Also copy to folder…** copies them
+somewhere else. The result shows the measured loudness and peak.
+
+## Settings
+
+- **Engines:** install, remove and self-test engines; see each one's status, measured speed and GPU memory, licence
+  and watermark.
+- **General & audio:** data folder, input device and defaults.
+- **AI script writer:** Claude API key and model, or Ollama host and model.
+- **Diagnostics:** logs, GPU information and a debug bundle to attach to bug reports.
+
+**Backups:** a project's menu can save it as a `.podsmith` file (script, takes, assets and the voices it uses) and
+restore it later, on this or another computer. Deleted voices and projects are kept for 30 days before being purged.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Space | Play / pause |
+| Ctrl+Enter | Render and play the current line |
+| Ctrl+Shift+Enter | Render all changed lines |
+| Enter | New line |
+| Tab / Shift+Tab | Next / previous speaker |
+| Alt+↑ / Alt+↓ | Move line |
+| Ctrl+D | Duplicate line |
+| Ctrl+R | Regenerate with a new seed |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+F | Search the script |
+| [ | Insert a non-verbal tag |
+| J / K / L | Timeline shuttle |
+| Ctrl+E | Export |
+
+## Responsible use
+
+Only clone voices you have the right to use: your own, someone who has given you permission, or a recording licensed
+for it. Podsmith records the consent you give with every cloned voice. Don't use cloned voices to deceive or
+impersonate people. Chatterbox audio carries an inaudible watermark identifying it as synthetic; Podsmith never removes
+it.

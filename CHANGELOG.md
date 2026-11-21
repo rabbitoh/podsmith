@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to Podsmith. Versions follow [semantic versioning](https://semver.org); the version lives in the
+root `package.json`.
+
+## [0.1.0] — unreleased
+
+First release.
+
+### Voices
+- Clone a voice from a WAV, MP3, M4A or FLAC file (3 s – 10 min) or an in-app recording, with automatic cleanup
+  (denoise, optional vocal isolation, trim, loudness), an A/B preview, an editable automatic transcript and a consent
+  record.
+- Design a voice from a text description: three candidates to audition, regenerate and save.
+- Voice library with rename, edit, duplicate, delete, and `.podsmith-voice` export/import.
+
+### Scripts and rendering
+- Line-based script editor: speaker, emotion, intensity, speed, direction, gaps, overlaps, backchannels and
+  non-verbal tags, with undo/redo, autosave, search, filters, bulk edits and a chapter menu.
+- Import and export of the Podsmith script format (`.txt`, `.md`, `.docx`) with a cast-mapping dialog.
+- AI script writer (Claude or local Ollama) from topics, URLs and documents, via an editable outline.
+- Background render queue that survives restarts, re-renders only changed lines, checks every take (transcription,
+  pacing, silences, clipping) and retries bad ones. Lines render in batches on engines that support it.
+- Up to 8 speakers per project with natural turn-taking gaps, overlaps and backchannels.
+
+### Engines
+- Qwen3-TTS (design and cloning), VoxCPM2 (expressive cloning), Chatterbox / Chatterbox Turbo (non-verbal tags,
+  PerTh watermark kept), Tools (faster-whisper, vocal isolation, denoise, VAD).
+- MOSS-TTSD (experimental): renders a block of lines as one multi-speaker scene. Runs 8-bit to fit 16 GB cards.
+- GPU memory budgeting that checks the card's real usage and unloads idle models.
+
+### Production
+- Multi-track timeline with waveforms, playback, drag, trim, regenerate, a take picker and a scene track.
+- Music and SFX with automatic ducking under speech, fades and loops.
+- Mastering presets: Podcast (−16 LUFS stereo / −19 mono), Spotify/YouTube (−14), Broadcast (−23), custom.
+- Exports: MP3, WAV (24-bit), FLAC, M4A, stems, chapters, SRT/VTT, transcripts (TXT/MD/DOCX) and 9:16 / 1:1 / 16:9
+  audiogram videos with word-by-word captions, for the whole episode or a chosen range (Social clip preset).
+- Project backup and restore (`.podsmith`); deleted items purged after 30 days.
+
+### Performance and robustness
+- Mixing streams in fixed windows: a 2 h 49 min, 1,800-line episode renders, mixes and exports in under 8 minutes on
+  the mock engine with under 1 GB of RAM.
+- Renders and exports resume after a crash with no duplicate takes.
+
+### Installer
+- Windows installer (per-user, NSIS) with a first-run wizard: data folder, GPU and FFmpeg checks (one-click FFmpeg
+  install), engine selection with download sizes, install with progress, self-tests and optional starter voices.
+- Settings → Diagnostics exports a debug bundle (logs and system info, no audio or keys).

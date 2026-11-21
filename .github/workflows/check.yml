@@ -1,0 +1,51 @@
+# MASTER_PROMPT §11.5: lint, unit, backend integration and e2e tests on Windows with the mock engine (no GPU).
+# The project has no remote yet; this runs as soon as one is added.
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.5"
+
+      - name: Install FFmpeg (shared build)
+        run: choco install ffmpeg-shared -y --no-progress
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+          uv sync --project backend
+          uv sync --project engines/mock
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Backend tests (mock engine)
+        run: npm run test:py
+
+      - name: Engine adapter tests (no GPU)
+        shell: pwsh
+        run: |
+          foreach ($e in 'mock') { uv run --project engines/$e --group dev pytest -q -m "not gpu" engines/$e/tests }
+
+      - name: End-to-end tests
+        run: npm run e2e
