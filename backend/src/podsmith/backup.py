@@ -99,6 +99,8 @@ def restore(data_dir: Path, archive: Path) -> dict[str, Any]:
                                accent=v.get("accent"), gender=v.get("gender"), age_range=v.get("age_range"),
                                tags=v.get("tags") or [], design_engine=v.get("design_engine"),
                                design_seed=v.get("design_seed"))
+            if v.get("effects"):  # character effects travel with the voice
+                voices.update(nv["id"], {"effects": v["effects"]})
             voice_map[v["id"]] = nv["id"]
         pmeta = manifest["project"]
         p = projects.create_project(f"{pmeta['name']} (restored)", pmeta["type"], pmeta.get("settings"))

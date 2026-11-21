@@ -185,6 +185,8 @@ async def import_voice(file: UploadFile = File(...)) -> dict[str, Any]:
         gender=meta.get("gender"), age_range=meta.get("age_range"), tags=meta.get("tags") or [],
         design_engine=meta.get("design_engine"), design_seed=meta.get("design_seed"), extra_clips=extra,
     )
+    if meta.get("effects"):  # character effects travel with the voice
+        v = voices.update(v["id"], {"effects": meta["effects"]})
     if (extract / "preview.wav").exists():
         dst = Path(v["anchor_path"]).parent / "preview.wav"
         shutil.copyfile(extract / "preview.wav", dst)

@@ -87,6 +87,7 @@ def test_clone_rejects_short_audio(api: Api) -> None:
 
 def test_voice_export_import_roundtrip(api: Api) -> None:
     vid = design_voice(api, "Roundtrip")
+    api.patch(f"/voices/{vid}", {"effects": {"preset": "goblin", "reverb": 0.2}})
     orig = api.get(f"/voices/{vid}")
     exp = api.post(f"/voices/{vid}/export")
     data = Path(exp["path"]).read_bytes()
@@ -97,6 +98,8 @@ def test_voice_export_import_roundtrip(api: Api) -> None:
     imported = r.json()["voice"]
     assert imported["anchor_sha"] == orig["anchor_sha"]
     assert imported["name"] == "Roundtrip" and imported["accent"] == "en-AU"
+    assert api.get(f"/voices/{imported['id']}")["effects"] == orig["effects"]  # effects travel with the voice
+    assert orig["effects"]["preset"] == "goblin" and orig["effects"]["reverb"] == 0.2
 
 
 def _make_project(api: Api) -> tuple[str, dict[str, str]]:
