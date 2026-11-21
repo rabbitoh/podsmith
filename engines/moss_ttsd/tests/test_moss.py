@@ -43,3 +43,30 @@ def test_manifest_is_dialogue_only() -> None:
 def test_bad_codec_setting_falls_back_to_swap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PODSMITH_MOSS_CODEC_DEVICE", "tpu")
     assert adapter.MossTTSDAdapter().codec_device == "swap"
+
+
+def test_manifest_contract() -> None:
+    from podsmith_engine_sdk.testing import check_manifest
+
+    check_manifest(adapter.MossTTSDAdapter())
+
+
+@pytest.mark.gpu
+def test_dialogue_with_fixture_voice(tmp_path: Path) -> None:
+    import soundfile as sf
+
+    fixture = Path(__file__).resolve().parents[3] / "backend" / "src" / "podsmith" / "fixtures" / "anchor_en_au.wav"
+    voice = VoiceRef(anchor_path=str(fixture), anchor_sha="fixture",
+                     anchor_transcript=fixture.with_suffix(".txt").read_text(encoding="utf-8").strip())
+    a = adapter.MossTTSDAdapter()
+    a.load(adapter.MODEL_ID)
+    assert adapter.MODEL_ID in a.loaded_models()
+    req = DialogueRequest(turns=[DialogueTurn(speaker_key="A", text="Is the scene engine working?"),
+                                 DialogueTurn(speaker_key="B", text="It is, and both of us sound clear.")],
+                          speakers={"A": voice, "B": voice}, seed=7, out_path=str(tmp_path / "scene.wav"))
+    res = a.dialogue(req)
+    info = sf.info(res.out_path)
+    assert res.segments is None and 2000 < res.duration_ms < 15000
+    assert info.samplerate == 24000 and info.frames > 0
+    a.unload(None)
+    assert a.loaded_models() == []

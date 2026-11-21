@@ -31,7 +31,7 @@ def test_variant_selection() -> None:
 
 
 def _anchor(tmp: Path) -> VoiceRef:
-    fixture = Path(__file__).resolve().parents[3] / "backend" / "tests" / "fixtures" / "anchor_en_au.wav"
+    fixture = Path(__file__).resolve().parents[3] / "backend" / "src" / "podsmith" / "fixtures" / "anchor_en_au.wav"
     if fixture.exists():
         return VoiceRef(anchor_path=str(fixture), anchor_transcript="", anchor_sha="fixture")
     p = tmp / "anchor.wav"
@@ -50,3 +50,20 @@ def test_tags_and_emotion(tmp_path: Path) -> None:
                                    out_path=str(tmp_path / "t.wav")))
     assert r1.duration_ms > 800 and r2.duration_ms > 800 and "turbo" in r2.engine_version
     run_contract(a, tmp_path / "contract", anchor)
+
+
+def test_short_reference_is_repeated_for_turbo(tmp_path: Path) -> None:
+    import soundfile as sf
+    from chatterbox_worker.adapter import TURBO_MIN_REF_S, extend_reference, turbo_reference
+
+    sr = 24000
+    short = (0.1 * np.sin(np.linspace(0, 3000, sr * 3))).astype(np.float32)  # a 3 s clone reference
+    longer = extend_reference(short, sr)
+    assert len(longer) / sr > TURBO_MIN_REF_S and np.allclose(longer[: len(short)], short)
+    ok = (0.1 * np.ones(sr * 7)).astype(np.float32)
+    assert extend_reference(ok, sr) is ok  # long enough: untouched
+    src = tmp_path / "ref.wav"
+    write_wav(src, short, sr)
+    path, extended = turbo_reference(str(src), tmp_path, "abc123")
+    assert extended and path != str(src) and sf.info(path).duration > TURBO_MIN_REF_S
+    assert sf.info(str(src)).duration < 3.1  # the voice's own anchor file is never modified

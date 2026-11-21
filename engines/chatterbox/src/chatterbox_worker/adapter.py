@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from podsmith_engine_sdk import (
     Capabilities,
     EngineAdapter,
@@ -63,6 +64,38 @@ TURBO_EMOTION: dict[str, str] = {
     "serious": "[dramatic]",
 }
 TAG_RE = re.compile(r"\[[a-z ]+\]")
+# ChatterboxTurboTTS.prepare_conditionals asserts the audio prompt is longer than 5 s (tts_turbo.py, 0.1.7);
+# Podsmith accepts clones from 3 s, so short references are repeated (with a breath-length gap) to clear it
+TURBO_MIN_REF_S = 5.0
+TURBO_TARGET_REF_S = 6.0
+REF_GAP_S = 0.25
+
+
+def extend_reference(wav: np.ndarray, sr: int, min_s: float = TURBO_MIN_REF_S,
+                     target_s: float = TURBO_TARGET_REF_S) -> np.ndarray:
+    """Repeat a short reference clip, with a short silence between copies, until it exceeds the minimum."""
+    if len(wav) / sr > min_s or len(wav) == 0:
+        return wav
+    gap = np.zeros(int(sr * REF_GAP_S), dtype=wav.dtype)
+    parts = [wav]
+    while sum(len(p) for p in parts) / sr < target_s:
+        parts += [gap, wav]
+    return np.concatenate(parts)
+
+
+def turbo_reference(path: str, work_dir: Path, sha: str) -> tuple[str, bool]:
+    """Path to a reference Turbo accepts: the original, or a repeated copy written beside the output."""
+    import soundfile as sf
+
+    info = sf.info(path)
+    if info.frames / info.samplerate > TURBO_MIN_REF_S:
+        return path, False
+    data, sr = sf.read(path, dtype="float32", always_2d=False)
+    if data.ndim > 1:
+        data = data.mean(axis=1)
+    out = work_dir / f".turbo_ref_{sha[:16]}.wav"
+    write_wav(out, extend_reference(data, sr), sr)
+    return str(out), True
 
 MANIFEST = EngineManifest(
     id="chatterbox",
@@ -193,6 +226,10 @@ class ChatterboxAdapter(EngineAdapter):
             prompt = None
         else:
             prompt = ref
+            if variant == "chatterbox-turbo":
+                prompt, extended = turbo_reference(ref, Path(req.out_path).parent, req.voice.anchor_sha)
+                if extended:
+                    warnings.append("reference shorter than Turbo's 5 s minimum; repeated to fit")
         _seed(req.seed)
         if variant == "chatterbox":
             cfg = 0.3 if exag > 0.7 else 0.5
