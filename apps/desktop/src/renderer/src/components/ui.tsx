@@ -237,15 +237,27 @@ export function Dialog({
   width?: number
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  // callers pass a new onClose on every render; keep the latest without re-running the open effect, which would
+  // otherwise steal focus on every keystroke typed into the dialog
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') onCloseRef.current()
     }
     window.addEventListener('keydown', onKey)
-    ref.current?.querySelector<HTMLElement>('input,textarea,select,button')?.focus()
+    // initial focus once, on open: keep an autoFocus field, else the first field in the body (never the Close button)
+    if (!ref.current?.contains(document.activeElement)) {
+      const body = bodyRef.current
+      const target =
+        body?.querySelector<HTMLElement>('input:not([type=hidden]):not([disabled]),textarea:not([disabled]),select:not([disabled])') ??
+        body?.querySelector<HTMLElement>('button:not([disabled])')
+      target?.focus()
+    }
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open])
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onMouseDown={onClose}>
@@ -264,7 +276,9 @@ export function Dialog({
             <Icon.X />
           </IconButton>
         </div>
-        <div className="p-4 overflow-auto">{children}</div>
+        <div ref={bodyRef} className="p-4 overflow-auto">
+          {children}
+        </div>
         {footer && <div className="px-4 py-3 border-t border-border flex justify-end gap-2">{footer}</div>}
       </div>
     </div>
