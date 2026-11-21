@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,23 @@ def transcript_entries(pid: str) -> list[dict[str, Any]]:
     return out
 
 
+def job_stamp(job: dict[str, Any]) -> str:
+    """Local-time folder stamp from the job's creation time, so a resumed job reuses the same folder."""
+    try:
+        created = datetime.strptime(str(job["created_at"]), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    except (KeyError, ValueError):
+        return time.strftime("%Y%m%d-%H%M%S")
+    return created.astimezone().strftime("%Y%m%d-%H%M%S")
+
+
+def clear_dir(path: Path) -> None:
+    for child in path.iterdir():
+        if child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            child.unlink(missing_ok=True)
+
+
 def cap_text(text: str) -> str:
     from ...audio.qa import spoken_text
 
@@ -71,9 +89,9 @@ def export(ctx: JobContext) -> dict[str, Any]:
     p = projects.get_project(pid)
     presets = settings.get_setting("export_presets", {})
     opts: dict[str, Any] = {**(presets.get(ctx.payload.get("preset") or "", {})), **(ctx.payload.get("options") or {})}
-    stamp = time.strftime("%Y%m%d-%H%M%S")
     base = safe_filename(opts.get("filename") or p["name"], "episode")
-    out_dir = projects.project_dir(s.cfg.data_dir, pid, "exports", f"{stamp}-{base}")
+    out_dir = projects.project_dir(s.cfg.data_dir, pid, "exports", f"{job_stamp(ctx.job)}-{base}-{ctx.id[-6:]}")
+    clear_dir(out_dir)  # a job resumed after a crash starts its own folder over instead of leaving a partial one
     range_ms = tuple(opts["range_ms"]) if opts.get("range_ms") else None
     meta = {"title": p["name"], "show": p["settings"].get("show_name"), "artist": p["settings"].get("author"),
             "episode": p["settings"].get("episode_number"), "year": time.strftime("%Y"),
