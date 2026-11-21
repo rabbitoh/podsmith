@@ -1,0 +1,35 @@
+export interface BackendInfo {
+  url: string
+  token: string
+  port: number
+  dataDir: string
+}
+
+export type BackendResult = { ok: true; info: BackendInfo } | { ok: false; error: string; status: string }
+
+export interface AppConfig {
+  dataDir: string
+  firstRunDone: boolean
+}
+
+export interface PodsmithBridge {
+  getBackend: () => Promise<BackendResult>
+  restartBackend: () => Promise<boolean>
+  onBackendStatus: (cb: (message: string) => void) => () => void
+  getConfig: () => Promise<AppConfig>
+  setDataDir: (dir: string) => Promise<AppConfig>
+  setFirstRunDone: (done: boolean) => Promise<boolean>
+  chooseFolder: (title: string) => Promise<string | null>
+  reveal: (path: string) => Promise<boolean>
+  openPath: (path: string) => Promise<boolean>
+  secrets: {
+    status: () => Promise<{ anthropic: boolean }>
+    setAnthropic: (key: string | null) => Promise<{ anthropic: boolean }>
+  }
+}
+
+declare global {
+  interface Window {
+    podsmith: PodsmithBridge
+  }
+}

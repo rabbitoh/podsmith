@@ -1,0 +1,29 @@
+:root {
+  --bg: #0e1014;
+  --surface: #161920;
+  --surface-2: #1d212a;
+  --surface-3: #262b36;
+  --border: #2b313d;
+  --text: #e7e9ee;
+  --text-muted: #9aa3b2;
+  --text-faint: #6b7383;
+  --accent: #f5a524; /* "on air" amber */
+  --accent-contrast: #1a1203;
+  --success: #22c55e;
+  --warning: #eab308;
+  --danger: #ef4444;
+  --info: #38bdf8;
+  --spk-1: #60a5fa;
+  --spk-2: #f472b6;
+  --spk-3: #34d399;
+  --spk-4: #fbbf24;
+  --spk-5: #a78bfa;
+  --spk-6: #fb923c;
+  --spk-7: #2dd4bf;
+  --spk-8: #f87171;
+  --radius: 8px;
+  --radius-sm: 5px;
+  --space: 4px;
+  --font-ui: 'Inter Variable', 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}

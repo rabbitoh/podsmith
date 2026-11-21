@@ -1,0 +1,167 @@
+import { app, BrowserWindow, ipcMain, dialog, shell, session } from 'electron'
+import { join, resolve, sep } from 'node:path'
+import { BackendProcess, type BackendInfo } from './backend-process'
+import { getSecret, hasSecret, setSecret } from './secrets'
+import { loadConfig, saveConfig } from './app-config'
+
+const backend = new BackendProcess()
+let mainWindow: BrowserWindow | null = null
+let backendPromise: Promise<BackendInfo> | null = null
+let backendError: string | null = null
+let statusMessage = 'Starting…'
+let quitting = false
+
+if (process.env.PODSMITH_USER_DATA) app.setPath('userData', process.env.PODSMITH_USER_DATA)
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+}
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+  }
+})
+
+function sendStatus(message: string): void {
+  statusMessage = message
+  mainWindow?.webContents.send('backend:status', message)
+}
+
+function startBackend(): Promise<BackendInfo> {
+  const cfg = loadConfig()
+  backendError = null
+  backendPromise = backend
+    .start({ dataDir: cfg.dataDir, anthropicKey: getSecret('anthropic'), onStatus: sendStatus })
+    .then((info) => {
+      sendStatus('Backend connected')
+      return info
+    })
+    .catch((err: Error) => {
+      backendError = err.message
+      sendStatus('Backend failed')
+      throw err
+    })
+  return backendPromise
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 1100,
+    minHeight: 700,
+    backgroundColor: '#0e1014',
+    title: 'Podsmith',
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: true
+    }
+  })
+  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('http://localhost') && !url.startsWith('file://')) e.preventDefault()
+  })
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function insideDataDir(p: string): boolean {
+  const base = resolve(loadConfig().dataDir) + sep
+  return resolve(p).toLowerCase().startsWith(base.toLowerCase())
+}
+
+function registerIpc(): void {
+  ipcMain.handle('backend:get', async () => {
+    if (!backendPromise) startBackend()
+    try {
+      const info = await backendPromise!
+      return { ok: true, info }
+    } catch {
+      return { ok: false, error: backendError ?? 'Unknown error', status: statusMessage }
+    }
+  })
+  ipcMain.handle('backend:status', () => statusMessage)
+  ipcMain.handle('backend:restart', async () => {
+    await backend.stop()
+    backendPromise = null
+    startBackend()
+    return true
+  })
+  ipcMain.handle('config:get', () => loadConfig())
+  ipcMain.handle('config:setDataDir', async (_e, dataDir: string) => {
+    const cfg = loadConfig()
+    saveConfig({ ...cfg, dataDir })
+    await backend.stop()
+    backendPromise = null
+    startBackend()
+    return loadConfig()
+  })
+  ipcMain.handle('config:setFirstRunDone', (_e, done: boolean) => {
+    saveConfig({ ...loadConfig(), firstRunDone: done })
+    return true
+  })
+  ipcMain.handle('dialog:chooseFolder', async (_e, title: string) => {
+    const res = await dialog.showOpenDialog(mainWindow!, { title, properties: ['openDirectory', 'createDirectory'] })
+    return res.canceled ? null : res.filePaths[0]
+  })
+  ipcMain.handle('shell:reveal', (_e, p: string) => {
+    if (!insideDataDir(p)) return false
+    shell.showItemInFolder(p)
+    return true
+  })
+  ipcMain.handle('shell:openPath', async (_e, p: string) => {
+    if (!insideDataDir(p)) return false
+    await shell.openPath(p)
+    return true
+  })
+  ipcMain.handle('secrets:status', () => ({ anthropic: hasSecret('anthropic') }))
+  ipcMain.handle('secrets:setAnthropic', async (_e, key: string | null) => {
+    setSecret('anthropic', key)
+    const info = backend.info
+    if (info) {
+      await fetch(`${info.url}/api/v1/secrets/anthropic`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${info.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key })
+      })
+    }
+    return { anthropic: hasSecret('anthropic') }
+  })
+}
+
+app.whenReady().then(() => {
+  // Microphone only, for the in-app recorder.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(permission === 'media')
+  })
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media')
+  registerIpc()
+  startBackend()
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('before-quit', (e) => {
+  if (quitting) return
+  quitting = true
+  e.preventDefault()
+  void backend.stop().finally(() => app.exit(0))
+})
+
+app.on('window-all-closed', () => {
+  app.quit()
+})

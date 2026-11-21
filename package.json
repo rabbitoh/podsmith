@@ -1,0 +1,24 @@
+{
+  "name": "podsmith",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Podsmith — local voice cloning, voice design and podcast studio",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/desktop",
+    "build": "npm run build -w apps/desktop",
+    "lint": "npm run lint -w apps/desktop && npm run lint:py",
+    "lint:py": "cd backend && uv run ruff check src tests ../engines/sdk/src ../engines/mock/src",
+    "test": "npm run test -w apps/desktop",
+    "test:py": "cd backend && uv run pytest -q",
+    "e2e": "npm run e2e -w apps/desktop",
+    "check": "npm run lint && npm test && npm run test:py && npm run e2e",
+    "dist": "npm run dist -w apps/desktop",
+    "gen-types": "powershell -ExecutionPolicy Bypass -File scripts/gen-types.ps1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

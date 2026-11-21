@@ -1,0 +1,9 @@
+{
+  "id": "mock",
+  "entry": "mock-worker",
+  "kind": "mock",
+  "hidden": false,
+  "name": "Mock engine",
+  "licence": "MIT",
+  "description": "Deterministic tones for tests and UI development. Not real speech."
+}
