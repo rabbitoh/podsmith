@@ -1,6 +1,6 @@
 # Podsmith progress
 
-## Current phase: release 1 complete (all 12 phases). Next, at the user's request: Maya1 design engine, then voice effects
+## Current phase: release 1 complete (all 12 phases), plus user-requested additions: prompt-first voice design, Maya1 character design engine, per-voice character effects
 
 ## Completed phases
 - Phase 0 — Scaffold, toolchain, app shell (2026-11-21)
@@ -36,6 +36,13 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 - ✔ UI responsive while rendering (e2e `perf.spec`: keystroke→paint p95 33 ms, < 100 ms target) and a smooth virtualised 1,800-line script (scroll p95 frame 19.8 ms, ~30 rows in the DOM).
 - ✔ All automated tests pass: `npm test`, `npm run e2e`, backend `pytest`, each engine's tests; GPU tests pass for every available engine (Qwen3, VoxCPM2, Chatterbox, Tools, MOSS-TTSD).
 - ✔ `npm run dist` builds `Podsmith-Setup-0.1.0.exe`; installed on this machine, the first-run wizard (data dir `D:\Podsmith`) creates the environments, downloads models and ends with every engine passing its self-test (`apps/desktop/scripts/qa-installed-wizard.mjs`, two runs below).
+
+## Task log (post-release additions, 2026-11-22, user requests)
+- [x] Voice design prompt-first: free-text description, quick-add phrases, sample line, Variation; name hint (see Decisions)
+- [x] Maya1 design engine (`engines/maya1`, Apache-2.0, rev `b1b9b38c`; SNAC codec MIT): unit tests 6/6, GPU test 1/1; installed in the user's app (self-test: 7.1 s design in 25 s, 6,380 MB, load 6.4 s)
+- [x] Maya1 comparison ([qa/maya1-compare.json](qa/maya1-compare.json), listening files in `qa/listening/maya1/`)
+- [x] Per-voice character effects (presets, pitch, body size, reverb) on derived takes; preview in the voice drawer; kept through voice export/import and project restore (`test_effects.py` 4/4, e2e `effects.spec`)
+- [x] Self-test fix: design-only engines pass by designing a usable voice
 
 ## Task log (Phase 12, complete)
 - [x] Audiogram MP4 export with aspect presets and a time range; Social clip preset
@@ -89,6 +96,8 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 - 2026-11-21 — **Voice design is prompt-first** (user report: designed voices "all sound the same"). Causes found in the user's own design jobs: chips defaulted to an Australian accent and wrapped free text in a realistic template, chip clicks discarded hand edits, every candidate spoke the same audition line, and prompts named people/characters (models don't know names; Podsmith won't imitate real people). Now: free-text prompt with optional quick-add phrases, sample line, Variation (Qwen3 temperature 0.75/0.9/1.1; VoxCPM2 guidance 3.0/2.0/1.6; balanced = previous behaviour), name hint. Engines remain human-range; the user chose to add Maya1 and voice effects next.
 - 2026-11-21 — **No engine removal in the UI** (not in the spec): README documents deleting `envs\<engine>` and its model folders while the app is closed. Rejected for now: a destructive in-app delete late in the release.
 - 2026-11-21 — **CI workflow written, not run** (no remote). It installs FFmpeg with Chocolatey's `ffmpeg-shared` package, which is unverified.
+- 2026-11-22 — **Maya1 added as a design engine, not a renderer.** It designs from a description but can't clone, so a saved candidate becomes the voice's reference and lines are rendered by a cloning engine. Measured: Maya1 voices survive cloning (pitch within ~5–10 % on Qwen3/VoxCPM2/Chatterbox, WER 0.0–0.06). Maya1 is not more extreme in pitch than Qwen3 (Qwen3 went lower for giant/villain) but gives the darkest, softest timbres and performs inline tags in character. Rejected: MOSS-VoiceGenerator (no character examples, only an unlabelled internal win-rate chart); Pocket TTS (requires accepting terms); Breeze TTS 2 (non-commercial).
+- 2026-11-22 — **Character effects are applied to derived take copies, not baked in or mix-only.** Baking would re-render every line on each change; mix-only would leave script playback dry. Effected copies (keyed by settings hash, length-preserving) serve playback, mixdown and exports; changing effects only re-runs FFmpeg. Only presets contribute raw filter strings; user values are clamped numbers. Scenes (MOSS) hold several voices in one clip, so voice effects don't apply inside scenes.
 - 2026-11-21 — **Out-of-order work:** parts of Phase 12 (audiogram export, electron-builder config, first-run wizard FFmpeg install and starter voices) were drafted before Phases 10–11 were complete. They are committed but unverified against Phase 12 acceptance.
 
 ## Pinned versions actually installed
@@ -162,6 +171,9 @@ GPU test suites (`pytest -m gpu`): Qwen3 1/1, VoxCPM2 1/1, Chatterbox 1/1 (after
   - `npm run lint` clean · vitest 15/15 · backend pytest 93 passed, 1 deselected (live Claude, no key) · engine unit tests: mock 4, qwen3 2, voxcpm2 3, chatterbox 4, tools 1, moss_ttsd 7 · Playwright e2e 5/5 (app, import mapping, MVP, wizard, perf).
 
 ## Known issues / follow-ups
+- Voice effects don't apply inside MOSS scenes (one clip holds several voices).
+- Effected copies are built for each line's selected take; switching to an older take plays it dry until the next export or effect change (exports always render the copy).
+- Maya1 examples and data are English and "India-first"; other accents are untested.
 - Scenes are not included in `.podsmith` project backups; restored projects use per-line takes.
 - MOSS has no tag vocabulary: non-verbal tags (`[laugh]`) are dropped and delivery/emotion settings are ignored inside a scene.
 - Scene length is capped at ~10 minutes. Only a 17–18 s scene has been measured; KV-cache growth for long scenes is estimated (~1.1 GB at 10 min), not measured.
