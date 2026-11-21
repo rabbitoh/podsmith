@@ -285,11 +285,49 @@ export interface LayoutClip {
   overlap: boolean
   kind: LineKind
   speaker_id: string | null
+  /** Set when the line is voiced inside a rendered scene (the scene clip carries the audio). */
+  scene_id?: string | null
+}
+
+/** A rendered scene placed on the timeline (MASTER_PROMPT §8.8). */
+export interface SceneClip {
+  scene_id: string
+  track: 'scene'
+  start_ms: number
+  end_ms: number
+  line_ids: string[]
+  engine: string
+  url: string | null
+  qa: SceneQa | null
+  segments_source: 'engine' | 'transcript' | 'estimate' | null
+}
+
+export interface SceneQa {
+  wer: number | null
+  passed: boolean
+  transcript: string | null
+  rtf: number
+  warnings: string[]
+}
+
+export interface Scene {
+  id: string
+  project_id: string
+  line_ids: string[]
+  engine: string
+  status: 'queued' | 'rendering' | 'ready' | 'error'
+  valid: boolean
+  stale: boolean
+  duration_ms: number | null
+  url: string | null
+  qa: SceneQa | null
+  error: string | null
 }
 
 export interface Timeline {
   clips: LayoutClip[]
   items: TimelineItem[]
+  scenes?: SceneClip[]
   chapters: { title: string; start_ms: number; line_id: string }[]
   duration_ms: number
   tracks: { id: string; label: string; color: string; kind: string }[]

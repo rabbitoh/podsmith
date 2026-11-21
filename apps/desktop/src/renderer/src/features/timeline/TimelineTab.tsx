@@ -314,7 +314,8 @@ export default function TimelineTab({ pid }: { pid: string }) {
                   if (e.button !== 0) return
                   e.stopPropagation()
                   setSelected(c.line_id)
-                  setDrag({ kind: 'move', id: c.line_id, startX: e.clientX, dx: 0 })
+                  // lines inside a rendered scene are timed by the scene audio: select only, no drag
+                  if (!c.scene_id) setDrag({ kind: 'move', id: c.line_id, startX: e.clientX, dx: 0 })
                 }}
                 onDoubleClick={() => void playFrom({ lineId: c.line_id })}
                 onContextMenu={(e) => {
@@ -326,7 +327,8 @@ export default function TimelineTab({ pid }: { pid: string }) {
                   'absolute rounded-md overflow-hidden border cursor-grab',
                   selected === c.line_id ? 'border-accent z-10' : 'border-black/30',
                   c.estimated && 'border-dashed opacity-60',
-                  c.status === 'qa_failed' && 'ring-1 ring-danger'
+                  c.scene_id && 'border-dotted cursor-default',
+                  c.status === 'qa_failed' && !c.scene_id && 'ring-1 ring-danger'
                 )}
                 style={{
                   left,
@@ -335,7 +337,7 @@ export default function TimelineTab({ pid }: { pid: string }) {
                   height: isBc ? TRACK_H - 26 : TRACK_H - 12,
                   background: `color-mix(in srgb, ${color} 22%, var(--surface-2))`
                 }}
-                title={c.text}
+                title={c.scene_id ? `${c.text ?? ''} — voiced by a scene` : c.text}
               >
                 {c.take_id && !c.estimated && (
                   <PeaksCanvas takeId={c.take_id} width={w} height={isBc ? TRACK_H - 26 : TRACK_H - 12} color={color} offsetMs={c.trim_start_ms ?? 0} durationMs={c.end_ms - c.start_ms} />
@@ -350,6 +352,25 @@ export default function TimelineTab({ pid }: { pid: string }) {
                     <div className="absolute right-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-accent/60" onPointerDown={(e) => { e.stopPropagation(); setSelected(c.line_id); setDrag({ kind: 'trim-end', id: c.line_id, startX: e.clientX, dx: 0 }) }} />
                   </>
                 )}
+              </div>
+            )
+          })}
+          {/* rendered scenes (one clip each; their lines show dotted on the speaker tracks) */}
+          {data?.scenes?.map((sc) => {
+            const row = trackIndex.get('scene') ?? 0
+            return (
+              <div
+                key={sc.scene_id}
+                role="button"
+                aria-label={`Scene: ${sc.line_ids.length} lines`}
+                className="absolute rounded-md border border-accent/60 bg-accent/15 text-[10px] px-1.5 py-0.5 truncate text-accent cursor-pointer"
+                style={{ left: LABEL_W + msToX(sc.start_ms), width: Math.max(6, msToX(sc.end_ms - sc.start_ms)), top: RULER_H + row * TRACK_H + 6, height: TRACK_H - 12 }}
+                onDoubleClick={() => void playFrom({ ms: sc.start_ms })}
+                title={sc.qa?.transcript ?? undefined}
+              >
+                Scene · {sc.line_ids.length} lines · {sc.engine}
+                {sc.qa?.wer != null && ` · WER ${Math.round(sc.qa.wer * 100)}%`}
+                {sc.qa && !sc.qa.passed && ' ⚠'}
               </div>
             )
           })}

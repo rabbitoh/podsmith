@@ -57,6 +57,11 @@ export function App() {
       if (e.type === 'line.status' && typeof e.project_id === 'string') {
         void qc.invalidateQueries({ queryKey: ['project', e.project_id, 'lines'] })
         void qc.invalidateQueries({ queryKey: ['project', e.project_id, 'timeline'] })
+        void qc.invalidateQueries({ queryKey: ['project', e.project_id, 'scenes'] }) // edits can make a scene stale
+      }
+      if (e.type === 'scene.status' && typeof e.project_id === 'string') {
+        void qc.invalidateQueries({ queryKey: ['project', e.project_id, 'scenes'] })
+        void qc.invalidateQueries({ queryKey: ['project', e.project_id, 'timeline'] })
       }
       if (e.type === 'gpu.vram') usePlayback.getState().setGpu(e as never)
     })

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from './client'
-import type { Line, Project, Speaker, Timeline, Voice, Asset } from './types'
+import type { Line, Project, Scene, Speaker, Timeline, Voice, Asset } from './types'
 
 export function useVoices() {
   return useQuery({ queryKey: ['voices'], queryFn: () => api.get<Voice[]>('/voices') })
@@ -31,6 +31,13 @@ export function useLines(id: string) {
 
 export function useTimeline(id: string) {
   return useQuery({ queryKey: ['project', id, 'timeline'], queryFn: () => api.get<Timeline>(`/projects/${id}/timeline`) })
+}
+
+export function useScenes(id: string) {
+  return useQuery({
+    queryKey: ['project', id, 'scenes'],
+    queryFn: () => api.get<{ scenes: Scene[]; engines: string[] }>(`/projects/${id}/scenes`)
+  })
 }
 
 export function useAssets(projectId?: string) {

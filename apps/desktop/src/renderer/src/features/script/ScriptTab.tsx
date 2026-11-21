@@ -16,6 +16,7 @@ import { Inspector } from './Inspector'
 import { LineRow } from './LineRow'
 import { ImportDialog } from './ImportDialog'
 import { bulkUpdateOps, chapterIndex, type BulkPatch } from './bulk'
+import { SceneButton, SceneStrip } from './ScenePanel'
 
 type Filter = 'all' | 'unrendered' | 'failed' | string
 
@@ -252,6 +253,7 @@ export function ScriptTab({ pid, project }: { pid: string; project: Project }) {
             <Button size="sm" onClick={() => render.mutate([...multi])}>
               Render selected
             </Button>
+            <SceneButton pid={pid} lineIds={[...multi]} />
             <Button
               size="sm"
               variant="danger"
@@ -267,6 +269,7 @@ export function ScriptTab({ pid, project }: { pid: string; project: Project }) {
             </Button>
           </div>
         )}
+        <SceneStrip pid={pid} linesUpdatedAt={lines.dataUpdatedAt} />
         <div ref={parentRef} className="flex-1 overflow-auto" role="list" aria-label="Script lines">
           {lines.isLoading && (
             <div className="p-6">

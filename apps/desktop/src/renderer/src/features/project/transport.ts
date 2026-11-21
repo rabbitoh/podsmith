@@ -21,6 +21,11 @@ export function clipsFromTimeline(tl: Timeline, speakers: Speaker[]): PlayClip[]
         pan: pans.get(c.speaker_id ?? '') ?? 0
       }
     })
+  // a rendered scene plays as one clip; its lines arrive without urls so they are not doubled
+  for (const sc of tl.scenes ?? []) {
+    if (!sc.url) continue
+    out.push({ id: `scene-${sc.scene_id}`, url: sc.url, start_ms: sc.start_ms, end_ms: sc.end_ms, offset_ms: 0, gain_db: 0, pan: 0 })
+  }
   for (const it of tl.items) {
     if (!it.url) continue
     out.push({

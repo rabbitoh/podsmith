@@ -64,6 +64,20 @@ test('design a voice, build a dialogue, render and export (mock engine)', async 
   const timeline = await apiCall<{ clips: { url: string | null }[] }>(page, 'GET', `/projects/${await currentProjectId(page)}/timeline`)
   expect(timeline.clips.filter((c) => c.url).length).toBe(2)
 
+  // Render both lines as one scene (mock dialogue engine stands in for MOSS-TTSD)
+  const rows = page.getByRole('listitem')
+  await rows.nth(0).click({ position: { x: 4, y: 4 } })
+  await rows.nth(1).click({ position: { x: 4, y: 4 }, modifiers: ['Control'] })
+  await expect(page.getByText('2 lines selected')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Render as scene' })).toBeEnabled({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Render as scene' }).click()
+  await expect(page.getByLabel('Scenes').getByText(/In use/)).toBeVisible({ timeout: 90_000 })
+  const withScene = await apiCall<{ scenes: unknown[]; clips: { url: string | null; scene_id?: string | null }[] }>(
+    page, 'GET', `/projects/${await currentProjectId(page)}/timeline`)
+  expect(withScene.scenes.length).toBe(1)
+  expect(withScene.clips.every((c) => c.scene_id && !c.url)).toBe(true)
+  await page.keyboard.press('Escape')
+
   // Export MP3
   await page.getByRole('navigation', { name: 'Project sections' }).getByRole('button', { name: 'Export' }).click()
   await page.getByRole('button', { name: 'Start export' }).click()
