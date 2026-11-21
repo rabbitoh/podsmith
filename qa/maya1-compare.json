@@ -1,0 +1,286 @@
+{
+  "villain": {
+    "description": "Dark villain character, male voice in his 40s with a British accent, low pitch, gravelly timbre, slow and menacing delivery.",
+    "line": "You should not have come here. <laugh> Nobody leaves this place.",
+    "designs": {
+      "maya1": [
+        {
+          "file": "villain-design-maya1-1.wav",
+          "f0": 88,
+          "bright": 2820,
+          "seconds": 10.6
+        },
+        {
+          "file": "villain-design-maya1-2.wav",
+          "f0": 85,
+          "bright": 2952,
+          "seconds": 10.6
+        }
+      ],
+      "qwen3": [
+        {
+          "file": "villain-design-qwen3-1.wav",
+          "f0": 75,
+          "bright": 2894,
+          "seconds": 5.0
+        },
+        {
+          "file": "villain-design-qwen3-2.wav",
+          "f0": 91,
+          "bright": 2669,
+          "seconds": 4.6
+        }
+      ],
+      "voxcpm2": [
+        {
+          "file": "villain-design-voxcpm2-1.wav",
+          "f0": 140,
+          "bright": 3592,
+          "seconds": 4.3
+        },
+        {
+          "file": "villain-design-voxcpm2-2.wav",
+          "f0": 157,
+          "bright": 5471,
+          "seconds": 6.1
+        }
+      ]
+    },
+    "clones": {
+      "qwen3": {
+        "file": "villain-maya1-voice-cloned-by-qwen3.wav",
+        "wer": 0.062,
+        "f0": 92,
+        "bright": 2069,
+        "seconds": 6.7
+      },
+      "voxcpm2": {
+        "file": "villain-maya1-voice-cloned-by-voxcpm2.wav",
+        "wer": 0.0,
+        "f0": 88,
+        "bright": 3313,
+        "seconds": 8.5
+      },
+      "chatterbox": {
+        "file": "villain-maya1-voice-cloned-by-chatterbox.wav",
+        "wer": 0.0,
+        "f0": 82,
+        "bright": 1877,
+        "seconds": 7.7
+      }
+    }
+  },
+  "goddess": {
+    "description": "Mythical goddess character, female voice in her 30s, ethereal and calm, slow pacing, curious tone.",
+    "line": "Mortal. You carry a question older than you know.",
+    "designs": {
+      "maya1": [
+        {
+          "file": "goddess-design-maya1-1.wav",
+          "f0": 185,
+          "bright": 1931,
+          "seconds": 6.2
+        },
+        {
+          "file": "goddess-design-maya1-2.wav",
+          "f0": 190,
+          "bright": 2230,
+          "seconds": 6.3
+        }
+      ],
+      "qwen3": [
+        {
+          "file": "goddess-design-qwen3-1.wav",
+          "f0": 230,
+          "bright": 2289,
+          "seconds": 3.9
+        },
+        {
+          "file": "goddess-design-qwen3-2.wav",
+          "f0": 235,
+          "bright": 2090,
+          "seconds": 4.3
+        }
+      ],
+      "voxcpm2": [
+        {
+          "file": "goddess-design-voxcpm2-1.wav",
+          "f0": 199,
+          "bright": 3852,
+          "seconds": 7.4
+        },
+        {
+          "file": "goddess-design-voxcpm2-2.wav",
+          "f0": 226,
+          "bright": 3650,
+          "seconds": 9.3
+        }
+      ]
+    },
+    "clones": {
+      "qwen3": {
+        "file": "goddess-maya1-voice-cloned-by-qwen3.wav",
+        "wer": 0.0,
+        "f0": 191,
+        "bright": 1772,
+        "seconds": 5.9
+      },
+      "voxcpm2": {
+        "file": "goddess-maya1-voice-cloned-by-voxcpm2.wav",
+        "wer": 0.0,
+        "f0": 195,
+        "bright": 1942,
+        "seconds": 5.4
+      },
+      "chatterbox": {
+        "file": "goddess-maya1-voice-cloned-by-chatterbox.wav",
+        "wer": 0.0,
+        "f0": 197,
+        "bright": 1380,
+        "seconds": 7.0
+      }
+    }
+  },
+  "goblin": {
+    "description": "Goblin character, small raspy male voice, high pitch, fast and mischievous delivery.",
+    "line": "Shiny things! <giggle> Give them here, give them here!",
+    "designs": {
+      "maya1": [
+        {
+          "file": "goblin-design-maya1-1.wav",
+          "f0": 281,
+          "bright": 2495,
+          "seconds": 7.8
+        },
+        {
+          "file": "goblin-design-maya1-2.wav",
+          "f0": 329,
+          "bright": 2517,
+          "seconds": 6.4
+        }
+      ],
+      "qwen3": [
+        {
+          "file": "goblin-design-qwen3-1.wav",
+          "f0": 300,
+          "bright": 2980,
+          "seconds": 3.6
+        },
+        {
+          "file": "goblin-design-qwen3-2.wav",
+          "f0": 316,
+          "bright": 2920,
+          "seconds": 3.1
+        }
+      ],
+      "voxcpm2": [
+        {
+          "file": "goblin-design-voxcpm2-1.wav",
+          "f0": 281,
+          "bright": 2890,
+          "seconds": 2.6
+        },
+        {
+          "file": "goblin-design-voxcpm2-2.wav",
+          "f0": 310,
+          "bright": 2961,
+          "seconds": 2.9
+        }
+      ]
+    },
+    "clones": {
+      "qwen3": {
+        "file": "goblin-maya1-voice-cloned-by-qwen3.wav",
+        "wer": 0.0,
+        "f0": 302,
+        "bright": 2352,
+        "seconds": 3.2
+      },
+      "voxcpm2": {
+        "file": "goblin-maya1-voice-cloned-by-voxcpm2.wav",
+        "wer": 0.0,
+        "f0": 306,
+        "bright": 3323,
+        "seconds": 3.0
+      },
+      "chatterbox": {
+        "file": "goblin-maya1-voice-cloned-by-chatterbox.wav",
+        "wer": 0.0,
+        "f0": 329,
+        "bright": 2632,
+        "seconds": 3.9
+      }
+    }
+  },
+  "giant": {
+    "description": "Ancient giant, enormous man with a very deep, slow, booming voice, gravelly and weary.",
+    "line": "Little traveller, you have walked a long way to wake me.",
+    "designs": {
+      "maya1": [
+        {
+          "file": "giant-design-maya1-1.wav",
+          "f0": 133,
+          "bright": 1432,
+          "seconds": 6.6
+        },
+        {
+          "file": "giant-design-maya1-2.wav",
+          "f0": 131,
+          "bright": 1132,
+          "seconds": 8.2
+        }
+      ],
+      "qwen3": [
+        {
+          "file": "giant-design-qwen3-1.wav",
+          "f0": 70,
+          "bright": 2392,
+          "seconds": 4.6
+        },
+        {
+          "file": "giant-design-qwen3-2.wav",
+          "f0": 105,
+          "bright": 1572,
+          "seconds": 4.7
+        }
+      ],
+      "voxcpm2": [
+        {
+          "file": "giant-design-voxcpm2-1.wav",
+          "f0": 120,
+          "bright": 4064,
+          "seconds": 6.4
+        },
+        {
+          "file": "giant-design-voxcpm2-2.wav",
+          "f0": 133,
+          "bright": 3899,
+          "seconds": 5.6
+        }
+      ]
+    },
+    "clones": {
+      "qwen3": {
+        "file": "giant-maya1-voice-cloned-by-qwen3.wav",
+        "wer": 0.0,
+        "f0": 124,
+        "bright": 1359,
+        "seconds": 3.2
+      },
+      "voxcpm2": {
+        "file": "giant-maya1-voice-cloned-by-voxcpm2.wav",
+        "wer": 0.0,
+        "f0": 123,
+        "bright": 1649,
+        "seconds": 4.4
+      },
+      "chatterbox": {
+        "file": "giant-maya1-voice-cloned-by-chatterbox.wav",
+        "wer": 0.0,
+        "f0": 123,
+        "bright": 1328,
+        "seconds": 3.2
+      }
+    }
+  }
+}
