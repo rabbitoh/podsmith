@@ -45,6 +45,34 @@ class LineIn:
     parent_line_id: str | None = None
     anchor_ratio: float | None = None
     cue: dict[str, Any] | None = None
+    scene: SceneIn | None = None  # kind == "scene": a rendered block of lines placed as one clip
+
+
+@dataclass
+class SceneSeg:
+    """One line inside a scene; times are relative to the scene start."""
+
+    line_id: str
+    kind: str
+    speaker_id: str | None
+    text: str
+    start_ms: int
+    end_ms: int
+
+
+@dataclass
+class SceneIn:
+    scene_id: str
+    duration_ms: int
+    segments: list[SceneSeg]
+
+
+@dataclass
+class SceneClip:
+    scene_id: str
+    start_ms: int
+    end_ms: int
+    line_ids: list[str]
 
 
 @dataclass
@@ -57,6 +85,7 @@ class Clip:
     estimated: bool
     overlap: bool = False
     gain_db: float = 0.0
+    scene_id: str | None = None  # set for lines voiced inside a scene: the mixer plays the scene, not the line
 
 
 @dataclass
@@ -80,6 +109,7 @@ class Layout:
     cues: list[Cue]
     chapters: list[Chapter]
     duration_ms: int
+    scenes: list[SceneClip] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -122,6 +152,7 @@ def compute(lines: list[LineIn], params: LayoutParams | None = None) -> Layout:
     clips: list[Clip] = []
     cues: list[Cue] = []
     chapters: list[Chapter] = []
+    scenes: list[SceneClip] = []
     by_id: dict[str, Clip] = {}
     prev_line: LineIn | None = None
     prev_clip: Clip | None = None
@@ -143,6 +174,28 @@ def compute(lines: list[LineIn], params: LayoutParams | None = None) -> Layout:
             cues.append(Cue(line_id=ln.id, kind=ln.kind, start_ms=at, cue=dict(ln.cue or {})))
             continue
 
+        if ln.kind == "scene" and ln.scene is not None and ln.scene.segments:
+            sc = ln.scene
+            first = sc.segments[0]
+            # the scene starts like its first line would: same gap rules, honouring that line's gap/pin
+            head = LineIn(id=first.line_id, kind="speech", speaker_id=first.speaker_id, text=first.text,
+                          gap_ms=ln.gap_ms, pinned_start_ms=ln.pinned_start_ms)
+            start = max(0, _speech_start(head, prev_line, prev_clip, cursor, extra_pause, pending_chapter,
+                                         bool(chapters), params))
+            for seg in sc.segments:
+                clip = Clip(seg.line_id, seg.kind, seg.speaker_id, start + seg.start_ms, start + seg.end_ms, False,
+                            overlap=seg.kind == "backchannel", scene_id=sc.scene_id)
+                clips.append(clip)
+                by_id[seg.line_id] = clip
+            scenes.append(SceneClip(sc.scene_id, start, start + sc.duration_ms, [s.line_id for s in sc.segments]))
+            cursor = max(cursor, start + sc.duration_ms)
+            last = sc.segments[-1]
+            prev_line = LineIn(id=last.line_id, kind="speech", speaker_id=last.speaker_id, text=last.text)
+            prev_clip = clips[-1]
+            pending_chapter = False
+            extra_pause = 0
+            continue
+
         estimated = ln.duration_ms is None
         dur = ln.duration_ms if ln.duration_ms is not None else estimate_ms(ln.text)
 
@@ -162,17 +215,7 @@ def compute(lines: list[LineIn], params: LayoutParams | None = None) -> Layout:
             continue
 
         # speech
-        if ln.pinned_start_ms is not None:
-            start = ln.pinned_start_ms
-        elif prev_clip is None:
-            start = cursor + extra_pause + auto_gap(None, ln, params, pending_chapter and bool(chapters) and cursor > 0)
-        else:
-            gap = ln.gap_ms if ln.gap_ms is not None else auto_gap(prev_line, ln, params, pending_chapter)
-            if pending_chapter and ln.gap_ms is None:
-                gap = max(gap, int(AFTER_CHAPTER_MS * params.pace))
-            start = cursor + gap + extra_pause
-            if gap < 0:
-                start = max(start, prev_clip.start_ms + MIN_OVERLAP_OFFSET_MS)
+        start = _speech_start(ln, prev_line, prev_clip, cursor, extra_pause, pending_chapter, bool(chapters), params)
         overlap = prev_clip is not None and start < cursor
         clip = Clip(ln.id, ln.kind, ln.speaker_id, max(0, start), max(0, start) + dur, estimated, overlap=overlap)
         clips.append(clip)
@@ -182,5 +225,22 @@ def compute(lines: list[LineIn], params: LayoutParams | None = None) -> Layout:
         pending_chapter = False
         extra_pause = 0
 
-    end = max([cursor + extra_pause] + [c.end_ms for c in clips] + [c.start_ms for c in cues]) if (clips or cues) else 0
-    return Layout(clips=clips, cues=cues, chapters=chapters, duration_ms=int(end))
+    ends = [cursor + extra_pause] + [c.end_ms for c in clips] + [c.start_ms for c in cues] + [s.end_ms for s in scenes]
+    end = max(ends) if (clips or cues) else 0
+    return Layout(clips=clips, cues=cues, chapters=chapters, duration_ms=int(end), scenes=scenes)
+
+
+def _speech_start(ln: LineIn, prev_line: LineIn | None, prev_clip: Clip | None, cursor: int, extra_pause: int,
+                  pending_chapter: bool, has_chapters: bool, params: LayoutParams) -> int:
+    """Start time of a main-conversation line (or a scene's first line) from the gap model."""
+    if ln.pinned_start_ms is not None:
+        return ln.pinned_start_ms
+    if prev_clip is None:
+        return cursor + extra_pause + auto_gap(None, ln, params, pending_chapter and has_chapters and cursor > 0)
+    gap = ln.gap_ms if ln.gap_ms is not None else auto_gap(prev_line, ln, params, pending_chapter)
+    if pending_chapter and ln.gap_ms is None:
+        gap = max(gap, int(AFTER_CHAPTER_MS * params.pace))
+    start = cursor + gap + extra_pause
+    if gap < 0:
+        start = max(start, prev_clip.start_ms + MIN_OVERLAP_OFFSET_MS)
+    return start

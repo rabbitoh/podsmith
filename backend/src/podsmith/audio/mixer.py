@@ -161,6 +161,21 @@ def _resolve_items(pid: str, lay: Any, total_ms: int) -> tuple[list[dict[str, An
     return items, warnings
 
 
+SCENE_BUS = "Scene"  # scenes mix on their own centred bus (and stem), since one clip holds several speakers
+
+
+def _scene_placements(lay: Any) -> list[_Placed]:
+    from .. import scenes
+
+    out = []
+    for sc in getattr(lay, "scenes", []):
+        row = scenes.get(sc.scene_id)
+        if row.get("path") and Path(row["path"]).exists():
+            out.append(_Placed(int(sc.start_ms * SR / 1000), row["path"], 0,
+                               int((sc.end_ms - sc.start_ms) * SR / 1000), 1.0))
+    return out
+
+
 def _process_buses(dry: dict[str, Path], work: Path, filters: list[str]) -> dict[str, Path]:
     """Run the speaker-bus chain on each dry track, in parallel FFmpeg processes (each is single-threaded)."""
     if not filters:
@@ -265,6 +280,8 @@ def mix_project(pid: str, data_dir: Path, out_path: Path, preset_key: str | None
         placed: dict[str, list[_Placed]] = {}
         intervals: list[tuple[int, int]] = []
         for c in lay.clips:
+            if c.scene_id:  # voiced by its scene's audio (placed below), not by the line's own take
+                continue
             take = by_id[c.line_id].get("take")
             if not take or c.estimated:
                 continue
@@ -279,6 +296,9 @@ def mix_project(pid: str, data_dir: Path, out_path: Path, preset_key: str | None
             start = int(c.start_ms * SR / 1000)
             placed.setdefault(key, []).append(_Placed(start, raw["path"], trim_s, max(0, length), gain))
             intervals.append((start, start + max(0, length)))
+        for sp in _scene_placements(lay):
+            placed.setdefault(SCENE_BUS, []).append(sp)
+            intervals.append((sp.start, sp.start + sp.length))
         for lst in placed.values():
             lst.sort(key=lambda x: x.start)
 

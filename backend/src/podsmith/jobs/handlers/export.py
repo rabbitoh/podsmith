@@ -26,13 +26,16 @@ def caption_words(pid: str, range_ms: tuple[int, int] | None = None, include_bac
     by_id = {ln["id"]: ln for ln in lines}
     speakers = {s["id"]: s["name"] for s in projects.list_speakers(pid)}
     words: list[cap.TimedWord] = []
+    scene_words = _scene_word_timings(lay)
     for c in lay.clips:
         if c.kind == "backchannel" and not include_backchannels:
             continue
         ln = by_id[c.line_id]
         wt = None
         trim = 0
-        if ln.get("take"):
+        if c.scene_id:
+            wt = scene_words.get(c.line_id)  # relative to the line's start inside the scene
+        elif ln.get("take"):
             raw = projects.get_take(ln["take"]["id"]) or {}
             wt = raw.get("word_timings")
             trim = int(raw.get("trim_start_ms") or 0)
@@ -42,6 +45,17 @@ def caption_words(pid: str, range_ms: tuple[int, int] | None = None, include_bac
         a, b = range_ms
         words = [cap.TimedWord(w.word, w.start_ms - a, w.end_ms - a, w.speaker) for w in words if a <= w.start_ms < b]
     return words
+
+
+def _scene_word_timings(lay: Any) -> dict[str, list[dict[str, Any]]]:
+    from ... import scenes
+
+    out: dict[str, list[dict[str, Any]]] = {}
+    for sc in getattr(lay, "scenes", []):
+        for seg in scenes.get(sc.scene_id).get("segments") or []:
+            if seg.get("words"):
+                out[seg["line_id"]] = seg["words"]
+    return out
 
 
 def transcript_entries(pid: str) -> list[dict[str, Any]]:

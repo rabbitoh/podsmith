@@ -419,6 +419,11 @@ def layout(pid: str) -> tuple[tl.Layout, list[dict[str, Any]]]:
         ins.append(tl.LineIn(id=ln["id"], kind=ln["kind"], speaker_id=ln["speaker_id"], text=ln["text"],
                              duration_ms=dur, gap_ms=ln["gap_ms"], pinned_start_ms=ln["pinned_start_ms"],
                              parent_line_id=ln["parent_line_id"], anchor_ratio=ln["anchor_ratio"], cue=ln.get("cue")))
+    from . import scenes  # local: scenes imports this module
+
+    ready = scenes.ready_for_layout(pid)
+    if ready:
+        ins = scenes.collapse(ins, ready)
     return tl.compute(ins, tl.LayoutParams.for_project(p["type"], p["settings"])), lines
 
 
@@ -429,8 +434,9 @@ def timeline_api(pid: str) -> dict[str, Any]:
     clips = []
     for c in lay.clips:
         ln = by_id[c.line_id]
-        t = ln.get("take")
+        t = None if c.scene_id else ln.get("take")  # inside a scene, the scene's audio voices the line
         clips.append({"line_id": c.line_id, "track": c.speaker_id or "unassigned", "start_ms": c.start_ms,
+                      "scene_id": c.scene_id,
                       "end_ms": c.end_ms, "take_id": t["id"] if t else None, "url": t["url"] if t else None,
                       "overlap": c.overlap, "kind": c.kind, "speaker_id": c.speaker_id, "estimated": c.estimated,
                       "trim_start_ms": t["trim_start_ms"] if t else 0, "trim_end_ms": t["trim_end_ms"] if t else 0,
@@ -438,10 +444,20 @@ def timeline_api(pid: str) -> dict[str, Any]:
                       "text": ln["text"], "status": ln["status"]})
     items = list_timeline_items(pid)
     tracks = [{"id": s["id"], "label": s["name"], "color": s["color"], "kind": "speaker"} for s in speakers]
+    scene_clips = []
+    if lay.scenes:
+        from . import scenes
+
+        tracks.append({"id": "scene", "label": "Scenes", "color": "var(--accent)", "kind": "scene"})
+        for sc in lay.scenes:
+            row = scenes.get(sc.scene_id)
+            scene_clips.append({"scene_id": sc.scene_id, "track": "scene", "start_ms": sc.start_ms, "end_ms": sc.end_ms,
+                                "line_ids": sc.line_ids, "engine": row["engine"], "url": files.url_for(row["path"]),
+                                "qa": row.get("qa"), "segments_source": row.get("segments_source")})
     tracks += [{"id": "music", "label": "Music", "color": "var(--text-faint)", "kind": "music"},
                {"id": "sfx", "label": "SFX", "color": "var(--text-faint)", "kind": "sfx"}]
     end = max([lay.duration_ms] + [(i["end_ms"] or (i["start_ms"] + (i.get("duration_ms") or 0))) for i in items])
-    return {"clips": clips, "items": items, "cues": [c.__dict__ for c in lay.cues],
+    return {"clips": clips, "items": items, "cues": [c.__dict__ for c in lay.cues], "scenes": scene_clips,
             "chapters": [{"title": ch.title, "start_ms": ch.start_ms, "line_id": ch.line_id} for ch in lay.chapters],
             "duration_ms": end, "tracks": tracks}
 

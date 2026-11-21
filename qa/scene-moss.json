@@ -1,0 +1,46 @@
+{
+  "job_status": "done",
+  "wall_s": 58.3,
+  "scene_id": "01M7YTTBVZ9812X5QH5AG7KM14",
+  "valid": true,
+  "duration_ms": 17040,
+  "path": "D:\\Podsmith-qa\\stress\\projects\\01M7YTTBTT47XV5G907A3WEQSY\\scenes\\01M7YTTBVZ9812X5QH5AG7KM14.wav",
+  "segments_source": "transcript",
+  "qa": {
+    "wer": 0.0,
+    "passed": true,
+    "transcript": "So I finally tried that new laneway cafe everyone keeps talking about. And? Was it actually worth the queue, or is it just hype? Honestly, the flat white was the best I've had in months. Smooth, not bitter at all. Right, that settles it. We're going there before work tomorrow.",
+    "rtf": 2.359,
+    "gain_db": 0.31,
+    "warnings": []
+  },
+  "segments": [
+    {
+      "line_id": "01M7YTTBV474B1YY24PJJJ1RPQ",
+      "start_ms": 0,
+      "end_ms": 4080
+    },
+    {
+      "line_id": "01M7YTTBV474B1YY24PJJJ1RPR",
+      "start_ms": 4420,
+      "end_ms": 7640
+    },
+    {
+      "line_id": "01M7YTTBV474B1YY24PJJJ1RPS",
+      "start_ms": 7920,
+      "end_ms": 13300
+    },
+    {
+      "line_id": "01M7YTTBV474B1YY24PJJJ1RPT",
+      "start_ms": 13560,
+      "end_ms": 17040
+    }
+  ],
+  "timeline_scenes": 1,
+  "engine_state": {
+    "moss-ttsd-v1.0": {
+      "vram_mb": 9320,
+      "load_ms": 7839
+    }
+  }
+}
