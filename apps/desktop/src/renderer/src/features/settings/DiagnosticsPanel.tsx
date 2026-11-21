@@ -1,11 +1,22 @@
+import { useMutation } from '@tanstack/react-query'
+import { api, errorMessage } from '../../api/client'
 import { useHealth } from '../../api/queries'
 import { usePlayback } from '../../stores/playback'
+import { toast } from '../../stores/ui'
 import { Button, Section } from '../../components/ui'
 
 export function DiagnosticsPanel() {
   const health = useHealth()
   const gpu = usePlayback((s) => s.gpu)
   const h = health.data
+  const bundle = useMutation({
+    mutationFn: () => api.post<{ path: string; filename: string }>('/system/debug-bundle'),
+    onSuccess: (r) => {
+      toast.success('Debug bundle saved', `${r.filename} — logs and system info only, no audio or API keys.`)
+      void window.podsmith.reveal(r.path)
+    },
+    onError: (e) => toast.error('Could not create the debug bundle', errorMessage(e))
+  })
   return (
     <div className="max-w-3xl flex flex-col gap-4">
       <h2 className="text-lg font-semibold">Diagnostics</h2>
@@ -25,9 +36,13 @@ export function DiagnosticsPanel() {
           <dd className="mono text-xs">{h?.data_dir}</dd>
         </dl>
       </Section>
-      <Section title="Logs">
-        <div className="flex gap-2">
+      <Section title="Logs and bug reports">
+        <div className="flex gap-2 items-center flex-wrap">
           <Button onClick={() => h && void window.podsmith.openPath(`${h.data_dir}\\logs`)}>Open logs folder</Button>
+          <Button loading={bundle.isPending} onClick={() => bundle.mutate()}>
+            Export debug bundle
+          </Button>
+          <span className="text-xs text-muted">A zip of logs, engine status and settings to attach to a bug report. No audio, scripts or API keys.</span>
         </div>
       </Section>
     </div>

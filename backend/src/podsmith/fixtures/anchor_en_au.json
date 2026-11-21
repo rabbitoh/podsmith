@@ -1,0 +1,10 @@
+{
+  "engine": "qwen3",
+  "engine_version": "qwen-tts-0.1.1",
+  "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+  "seed": 1234,
+  "description": "A friendly Australian woman in her thirties with a warm, clear voice and a natural conversational pace.",
+  "text": "G'day! This is the Podsmith self-test. If you can hear this clearly, the engine is working.",
+  "sample_rate": 24000,
+  "duration_ms": 6000
+}

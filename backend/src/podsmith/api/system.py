@@ -88,6 +88,16 @@ def gpu() -> dict[str, Any]:
     return services().gpu.snapshot()
 
 
+@router.post("/system/debug-bundle")
+def debug_bundle() -> dict[str, Any]:
+    from ..diagnostics import write_bundle
+
+    s = services()
+    out = write_bundle(s.cfg.data_dir, s.cfg.sub("exports", "diagnostics"), health=health(), engines=s.registry.list(),
+                       gpu=s.gpu.snapshot(), settings=seed.all_settings(), version=__version__)
+    return {"path": str(out), "filename": out.name}
+
+
 @router.get("/files/{file_id}")
 def get_file(file_id: str, download: int = Query(0)) -> FileResponse:
     path, mime = files.resolve(file_id)

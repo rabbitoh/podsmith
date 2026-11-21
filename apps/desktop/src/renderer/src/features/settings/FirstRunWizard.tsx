@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage, fileUrl } from '../../api/client'
 import { useEngines, useHealth, waitForJob } from '../../api/queries'
+import { useShowMock } from '../../api/useShowMock'
 import type { Job } from '../../api/types'
 import { Logo } from '../../App'
 import { Icon } from '../../components/icons'
@@ -32,7 +33,8 @@ export default function FirstRunWizard() {
     void window.podsmith.getConfig().then((c) => setDataDir(c.dataDir))
   }, [])
 
-  const list = useMemo(() => (engines.data ?? []).filter((e) => e.kind !== 'mock'), [engines.data])
+  const showMock = useShowMock() // dev builds and e2e only; installs never offer the mock engine
+  const list = useMemo(() => (engines.data ?? []).filter((e) => showMock || e.kind !== 'mock'), [engines.data, showMock])
   const totalGb = list.filter((e) => selected.has(e.id) && e.status === 'not_installed').reduce((a, e) => a + (e.download_gb ?? 0), 0)
 
   const installAll = async (): Promise<void> => {
@@ -43,11 +45,10 @@ export default function FirstRunWizard() {
           const { job_id } = await api.post<{ job_id: string }>(`/engines/${e.id}/install`)
           await waitForJob(job_id, (j) => setProgress((p) => ({ ...p, [e.id]: { ...p[e.id], job: j } })))
         }
-        if (e.kind === 'tts') {
-          const { job_id } = await api.post<{ job_id: string }>(`/engines/${e.id}/selftest`)
-          const j = await waitForJob(job_id, (jj) => setProgress((p) => ({ ...p, [e.id]: { ...p[e.id], job: jj } })))
-          setProgress((p) => ({ ...p, [e.id]: { ...p[e.id], done: true, test: j.result?.url as string | undefined } }))
-        } else setProgress((p) => ({ ...p, [e.id]: { ...p[e.id], done: true } }))
+        // every engine is self-tested (speech engines render audio; the tools engine checks it can load)
+        const { job_id } = await api.post<{ job_id: string }>(`/engines/${e.id}/selftest`)
+        const j = await waitForJob(job_id, (jj) => setProgress((p) => ({ ...p, [e.id]: { ...p[e.id], job: jj } })))
+        setProgress((p) => ({ ...p, [e.id]: { ...p[e.id], done: true, test: j.result?.url as string | undefined } }))
       } catch (err) {
         setProgress((p) => ({ ...p, [e.id]: { ...p[e.id], error: errorMessage(err) } }))
       }
