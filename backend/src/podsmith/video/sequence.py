@@ -320,8 +320,7 @@ def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderCont
     work = root(data_dir, sid, "work")
     c = client or ComfyClient(render.comfy_url())
     rendered = reused = 0
-    timings: list[float] = []
-    rendered_s = 0.0
+    samples: list[tuple[float, float]] = []  # (seconds of compute, seconds of video) per generated segment
     try:
         c.system_stats()  # fail fast with a clear message if ComfyUI isn't running
         for n, seg_id in enumerate(order):
@@ -347,7 +346,7 @@ def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderCont
                 reused += 1
                 continue
             keep = keep_frames(link.seg["duration_s"])
-            rate = sum(timings) / rendered_s if timings else render.sec_per_s()
+            rate = render.eta_rate(samples)
             rc.progress(n / len(order), f"{label} of {len(chain(seq))} · about {render._fmt_eta(rate * keep / FPS)}")
             with _rendering_lock:
                 _rendering[sid] = seg_id
@@ -365,8 +364,7 @@ def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderCont
             finally:
                 with _rendering_lock:
                     _rendering.pop(sid, None)
-            timings.append(time.time() - t0)
-            rendered_s += keep / FPS
+            samples.append((time.time() - t0, keep / FPS))
             _add_take(seg_id, {"id": take_id, "made_hash": link.hash, "clip": str(mp4), "last": str(png),
                                "last_hash": render.file_hash(png), "seed": int(link.seg["seed"]),
                                "prompt": link.seg.get("prompt") or "", "duration_s": link.seg["duration_s"],
@@ -378,7 +376,7 @@ def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderCont
         c.free()
         if client is None:
             c.close()
-    render.remember_speed(timings, rendered_s)
+    render.remember_speed(samples)
     return {"rendered": rendered, "reused": reused, "segments": len(order)}
 
 

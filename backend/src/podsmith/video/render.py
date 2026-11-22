@@ -201,8 +201,8 @@ def generate_chunks(c: ComfyClient, chunks: list[planner.Chunk], work: Path, key
     width, height = size
     (work / "plan.json").write_text(json.dumps([ch.to_dict() for ch in chunks], indent=1), encoding="utf-8")
     last_of: dict[str, int] = {}
-    done_before, rendered_s = 0, 0.0
-    timings: list[float] = []
+    done_before = 0
+    samples: list[tuple[float, float]] = []  # (seconds of compute, seconds of video) per generated chunk
     total = len(chunks)
     for ch in chunks:
         rc.check()
@@ -212,8 +212,8 @@ def generate_chunks(c: ComfyClient, chunks: list[planner.Chunk], work: Path, key
             last_of[ch.speaker_id] = ch.index
             continue
         eta = ""
-        if timings:
-            rate = sum(timings) / max(1e-6, rendered_s)
+        if samples:
+            rate = eta_rate(samples)
             eta = f" · about {_fmt_eta(rate * sum((x.frames - 1) / FPS for x in chunks[ch.index:]))} left"
         rc.progress(progress_span * ch.index / total, f"Video chunk {ch.index + 1} of {total}{run.label(ch)}{eta}")
         t0 = time.time()
@@ -221,19 +221,39 @@ def generate_chunks(c: ComfyClient, chunks: list[planner.Chunk], work: Path, key
                 ch.frames, ch.keep, int(hashlib.sha1(f"{key}:{ch.index}".encode()).hexdigest()[:8], 16),
                 f"podsmith/{key}/c{ch.index:05d}", mp4, hand, work, rc.check, label=f"Chunk {ch.index + 1}")
         last_of[ch.speaker_id] = ch.index
-        timings.append(time.time() - t0)
-        rendered_s += (ch.frames - 1) / FPS
+        samples.append((time.time() - t0, (ch.frames - 1) / FPS))
     for tmp in (work / ".start.png", work / ".audio.wav", work / ".blank.png"):
         tmp.unlink(missing_ok=True)
-    remember_speed(timings, rendered_s)
-    return {"chunks": total, "rendered": len(timings), "reused": done_before}
+    remember_speed(samples)
+    return {"chunks": total, "rendered": len(samples), "reused": done_before}
 
 
-def remember_speed(timings: list[float], rendered_s: float) -> None:
-    """Store the measured seconds of compute per second of video for the next estimate."""
-    if timings and rendered_s > 0:
-        vset = settings.get_setting("video", {})
-        settings.put_settings({"video": {**vset, "sec_per_s": round(sum(timings) / rendered_s, 2)}})
+def job_rate(samples: list[tuple[float, float]]) -> float | None:
+    """Seconds of compute per second of video in this job. The first item is left out when there are others: it
+    carries ComfyUI's model load (measured: ~9 min right after ComfyUI starts, ~30 s after Podsmith's /free)."""
+    use = samples[1:] if len(samples) > 1 else samples
+    video_s = sum(v for _, v in use)
+    return sum(c for c, _ in use) / video_s if video_s > 0 else None
+
+
+def eta_rate(samples: list[tuple[float, float]]) -> float:
+    """Rate for the time-left estimate during a job: the stored speed until a warm item has been measured."""
+    rate = job_rate(samples) if len(samples) > 1 else None
+    return rate if rate is not None else sec_per_s()
+
+
+def remember_speed(samples: list[tuple[float, float]]) -> None:
+    """Fold this job's speed into the stored estimate. Averaged with the previous value, and a job more than twice
+    as slow counts as twice as slow, so one cold start (a single-segment job right after ComfyUI opened) can't make
+    every later estimate several times too long."""
+    rate = job_rate(samples)
+    if rate is None:
+        return
+    vset = settings.get_setting("video", {})
+    old = float(vset.get("sec_per_s") or 0)
+    if old > 0:
+        rate = 0.5 * old + 0.5 * min(rate, 2 * old)
+    settings.put_settings({"video": {**vset, "sec_per_s": round(rate, 2)}})
 
 
 def run_one(c: ComfyClient, src: Path | None, audio: Path, prompt: str, size: tuple[int, int], frames: int, keep: int,

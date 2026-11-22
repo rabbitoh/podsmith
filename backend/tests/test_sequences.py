@@ -154,3 +154,18 @@ def test_failed_segment_records_the_error(api: Api, fake: FakeComfy, monkeypatch
     assert job["status"] == "failed"
     s = api.get(f"/sequences/{sid}")["segments"][0]
     assert s["state"] == "empty" and "rejected" in s["error"]
+
+
+def test_speed_estimate_ignores_comfyui_cold_start(api: Api) -> None:
+    """Real timings (RTX 4080 SUPER, 2026-11-22): 641 s for the first 5 s segment after ComfyUI opened (model load),
+    then 111 s and 80 s warm."""
+    from podsmith.db import seed
+    from podsmith.video import render
+
+    seed.put_settings({"video": {"sec_per_s": 20.0}})
+    assert render.job_rate([(641, 5), (111, 5), (80, 5)]) == pytest.approx(19.1)  # first segment left out
+    assert render.eta_rate([(641, 5)]) == 20.0  # no warm measurement yet: the stored speed
+    render.remember_speed([(641, 5), (111, 5), (80, 5)])
+    assert seed.get_setting("video")["sec_per_s"] == pytest.approx(19.55)
+    render.remember_speed([(641, 5)])  # one cold segment on its own counts as at most twice as slow
+    assert seed.get_setting("video")["sec_per_s"] == pytest.approx(29.33, abs=0.01)
