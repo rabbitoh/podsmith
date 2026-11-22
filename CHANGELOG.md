@@ -48,6 +48,10 @@ First release.
 - Videos from an image (new **Videos** page): a start image and a chain of prompted LTX-2.3 segments, each
   starting from the previous segment's hand-off frame; generate one at a time or all at once, keep every take,
   out-of-date tracking when an earlier segment changes, and a stream-copy stitch with an optional soundtrack.
+  Continuing segments start from the last 9 frames of the one before, so motion carries across the join without a
+  pause. New shots start from their own image (or prompt alone) with a cut, crossfade, fade through black/white,
+  wipe, slide or circle transition; fade in/out for the whole video. Optional LTX-generated sound (crossfaded across
+  continuing joins, mixable with a soundtrack) and a seed locked for every segment.
 - Eject speech models from the status bar or Settings to free GPU memory, and automatically after an idle timeout.
 
 ### Performance and robustness

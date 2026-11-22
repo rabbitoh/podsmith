@@ -216,38 +216,57 @@ The video size sets the shape: landscape gives a 1920×1080 video, vertical 1080
 
 The **Videos** page (left bar) builds a video from a picture, a few seconds at a time, without a podcast. You give
 the first frame and describe what happens; when that segment looks right, you describe what happens next, and the
-next segment starts from the exact frame the last one ended on. Podsmith then stitches the segments into one video.
-It uses the same ComfyUI and LTX-2.3 setup as the Video tab (see above).
+next segment carries on from where the last one ended. You can also cut or fade to a new shot from another picture.
+Podsmith then stitches the segments into one video. It uses the same ComfyUI and LTX-2.3 setup as the Video tab (see
+above).
 
-1. **New video:** name it and pick a size (landscape, vertical or square). The start image is cropped to that shape.
+1. **New video:** name it and pick a size (landscape, vertical or square). Pictures are cropped to that shape.
 2. **Start image:** drop or choose a picture. Without one, segment 1 is made from its prompt alone.
-3. **Style** (optional): words added to every prompt, such as a film look or lighting, to keep segments consistent.
+3. **Look & sound:**
+   - **Style** (optional): words added to every prompt, such as a film look or lighting, to keep segments consistent.
+   - **Sound:** **Silent** (the picture moves freely; add a soundtrack if you like) or **LTX makes the sound**, where
+     LTX-2.3 generates sound to match each segment: ambience, effects, voices. Describe the sound in the prompt too,
+     e.g. "waves crash, gulls cry".
+   - **Seed:** tick **Same for every segment** to generate every segment with one seed instead of a random one each.
+     That can help the sound and look stay alike from segment to segment. **New take** is off while it's locked; the
+     refresh button next to the seed picks a new one for the whole video.
 4. **Segment 1:** describe what happens: the motion and the camera, not just the scene, since the picture already
    sets the scene. Pick a length (2–20 s) and click **Generate**. The clip appears in the card when it's done.
-5. **Add next segment** and describe what happens next. Its card shows the frame it starts from: the last frame of
-   the segment before. Generate it, and repeat until the story is told. **Generate the rest** runs every segment that
-   isn't done yet, in order.
-6. **Stitch into one video** joins them all. Add an optional **Soundtrack** first (any audio file, a Podsmith episode
-   export for example); it's trimmed or padded with silence to the video's length. Without one the video is silent.
+5. **Continue the shot** adds a segment that carries on from the end of the one before; describe what happens next.
+   Or **Add a new shot**: drop a new picture into its card (or leave it empty to make the shot from its prompt alone)
+   and choose how it's joined to the segment before: **Cut**, **Crossfade**, **Fade through black / white**,
+   **Wipe**, **Slide** or **Circle open**, lasting 0.25–3 s. Any segment can be switched between the two with the
+   menu at the top of its card. Generate each one, and repeat until the story is told. **Generate the rest** runs
+   every segment that isn't done yet, in order.
+6. **Stitch into one video** joins them all. Optional extras first:
+   - **Soundtrack:** any audio file (a Podsmith episode export, for example), trimmed or padded with silence to the
+     video's length. With LTX sound on, choose whether it plays quietly under that sound, at half or full volume with
+     it, or instead of it.
+   - **Fade in from black / Fade out to black** for the start and end of the whole video (the sound fades too).
 
 **Takes.** Not happy with a segment? **New take** generates it again with a new random seed. Every take is kept, so
 use the arrows (**Take 2 of 3**) to go back to one you liked better.
 
-**Out of date.** Each segment starts from the one before, so changing a segment changes everything after it. If you
-regenerate segment 2, pick another of its takes, or edit its prompt or length, segment 3 onward are marked **Out of
-date**: their first frame no longer matches the new end of segment 2. Click **Update** on them, or **Generate the
-rest**. You can still stitch with out-of-date segments, but there will be a visible jump where each one starts.
-Changing the start image, the style or the video size puts every segment out of date. If you switch back, the
-matching takes are reused rather than generated again.
+**Out of date.** A continuing segment starts from the one before, so changing a segment changes the ones that carry
+on from it. If you regenerate segment 2, pick another of its takes, or edit its prompt or length, a continuing
+segment 3 is marked **Out of date**: its start no longer matches the new end of segment 2. Click **Update** on it, or
+**Generate the rest**. A new shot doesn't depend on the segment before, so it stays up to date. You can still stitch
+with out-of-date segments, but a continuing shot will jump where each one starts. Changing the start image, the
+style, the sound, the seed or the video size puts segments out of date. If you switch back, the matching takes are
+reused rather than generated again.
 
-**Seamless joins.** Each segment generates one frame more than it keeps. That extra last frame isn't in its clip; it
-becomes the first frame of the next segment. The joins therefore neither repeat nor skip a frame, and the clips are
-copied together without re-encoding.
+**Seamless joins.** A continuing segment starts from the last 9 frames of the segment before: the last 8 of its clip
+plus one extra frame generated just past its end. LTX sees the motion it has to carry on, re-creates those frames and
+Podsmith drops the 8 already shown, so the clip starts on the extra frame. Joins neither repeat nor skip a frame, and
+motion doesn't pause at the join. With LTX sound, the sound for those overlapping frames is crossfaded under the end
+of the segment before, so it carries across the join. Clips that only continue or cut are copied together without
+re-encoding; transitions and fades re-encode the video once (high quality).
 
 Generating runs in the background (watch it in **Jobs**). Podsmith's speech models are ejected first so ComfyUI gets
 the GPU. **Stop** keeps the segments already finished. Stitched videos are listed under **Stitch** and saved in
-`<data folder>/sequences/<id>/exports`. Long chains can slowly drift in colour or detail, because each segment
-inherits the one before. A strong **Style** line helps, and so does keeping segments to 5–10 s.
+`<data folder>/sequences/<id>/exports`. Long continuous shots can slowly drift in colour or detail, because each
+segment inherits the one before. A strong **Style** line helps, and so does keeping segments to 5–10 s; a new shot
+from a fresh picture resets the drift.
 
 ## Settings
 

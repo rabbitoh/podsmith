@@ -256,21 +256,29 @@ def remember_speed(samples: list[tuple[float, float]]) -> None:
     settings.put_settings({"video": {**vset, "sec_per_s": round(rate, 2)}})
 
 
-def run_one(c: ComfyClient, src: Path | None, audio: Path, prompt: str, size: tuple[int, int], frames: int, keep: int,
-            seed: int, prefix: str, mp4: Path, hand: Path, work: Path, check: Callable[[], None],
-            label: str = "Chunk") -> None:
-    """Generate one LTX clip in ComfyUI from a start image (None = text only) and save the first ``keep`` frames to
-    ``mp4`` and frame ``keep`` (the hand-off that seeds whatever comes next) to ``hand``."""
+def run_one(c: ComfyClient, src: Path | list[Path] | None, audio: Path | None, prompt: str, size: tuple[int, int],
+            frames: int, keep: int, seed: int, prefix: str, mp4: Path, hand: Path, work: Path,
+            check: Callable[[], None], label: str = "Chunk", skip: int = 0, sound: Path | None = None) -> None:
+    """Generate one LTX clip in ComfyUI and save frames ``skip .. skip + keep - 1`` to ``mp4`` and frame
+    ``skip + keep`` (the hand-off that seeds whatever comes next) to ``hand``.
+
+    ``src`` is a start image (None = text only), or a list of 1 + 8k consecutive frames at the video size to continue
+    from. ``audio`` is what the picture follows; None makes LTX generate the sound, saved to ``sound`` as FLAC (from
+    generated frame 0, so it includes the ``skip`` frames)."""
     width, height = size
     text_only = src is None
-    if src is None:  # text-to-video: the graph still loads an image, which the bypass ignores
-        src = work / ".blank.png"
-        ffmpeg.run(["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}", "-frames:v", "1", str(src)])
-    start_png = prepare_image(src, work / ".start.png", width, height)
+    if isinstance(src, list):
+        names = [c.upload(f, "podsmith_video_start.png" if k == 0 else f"podsmith_video_ctx_{k}.png")
+                 for k, f in enumerate(src)]
+    else:
+        if src is None:  # text-to-video: the graph still loads an image, which the bypass ignores
+            src = work / ".blank.png"
+            ffmpeg.run(["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}", "-frames:v", "1", str(src)])
+        names = [c.upload(prepare_image(src, work / ".start.png", width, height), "podsmith_video_start.png")]
     spec = ltx.ChunkSpec(
-        image=c.upload(start_png, "podsmith_video_start.png"), audio=c.upload(audio, "podsmith_video_audio.wav"),
+        images=names, audio=c.upload(audio, "podsmith_video_audio.wav") if audio is not None else None,
         prompt=prompt, width=width, height=height, frames=frames, keep=keep, fps=FPS, seed=seed, prefix=prefix,
-        text_only=text_only)
+        text_only=text_only, skip=skip)
     hist = c.wait(c.queue(ltx.build(spec)), check=check)
     vids, lasts = outputs_of(hist, "save", "gifs"), outputs_of(hist, "savelast", "images")
     if not vids or not lasts:
@@ -278,8 +286,22 @@ def run_one(c: ComfyClient, src: Path | None, audio: Path, prompt: str, size: tu
     got = (vids[0].get("metadata") or {}).get("frame_count")
     if got is not None and int(got) != keep:
         raise PodsmithError("COMFY_FAILED", f"{label} has {got} frames, expected {keep}", 502)
+    if audio is None and sound is not None:
+        sounds = outputs_of(hist, "saveaudio", "audio")
+        if not sounds:
+            raise PodsmithError("COMFY_FAILED", f"ComfyUI finished but returned no sound for {label.lower()}", 502)
+        c.download(sounds[0], sound.with_name(sound.name + ".tmp")).replace(sound)
     c.download(lasts[0], hand.with_name(hand.name + ".tmp")).replace(hand)
     c.download(vids[0], mp4.with_name(mp4.name + ".tmp")).replace(mp4)
+
+
+def add_sound(mp4: Path, sound: Path, start_s: float, dur_s: float) -> None:
+    """Put the part of ``sound`` that matches the clip (from ``start_s``) into the clip, so its player has sound."""
+    tmp = mp4.with_name(f".snd-{mp4.name}")
+    ffmpeg.run(["-i", str(mp4), "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                "-af", f"atrim=start={start_s:.6f},asetpts=PTS-STARTPTS,apad=whole_dur={dur_s:.6f},atrim=0:{dur_s:.6f}",
+                "-c:a", "aac", "-b:a", "192k", str(tmp)])
+    tmp.replace(mp4)
 
 
 def render(pid: str, master: Path, out: Path, vs: dict[str, Any], rc: RenderContext,

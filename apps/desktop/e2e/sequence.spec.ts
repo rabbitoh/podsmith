@@ -5,14 +5,16 @@ interface SeqView {
   id: string
   name: string
   image_url: string | null
-  segments: { prompt: string; duration_s: number; state: string; start_url: string | null }[]
+  settings: { sound: string; seed_lock: boolean; fade_in_s: number }
+  segments: { prompt: string; duration_s: number; state: string; start_url: string | null; start: string; transition: string; image_url: string | null }[]
 }
 
 // 1×1 PNG: the start image only has to be a readable picture here
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 
 // Videos: create a sequence, add a start image, write two segment prompts (saved without leaving the field
-// first), and see that generating waits for ComfyUI.
+// first), add a new shot with its own image and a transition, set the sound, seed and fade, and see that
+// generating waits for ComfyUI.
 test('video sequence editor', async () => {
   const { app, page } = await launch()
   await expect(page.getByText('Backend connected')).toBeVisible({ timeout: 90_000 })
@@ -30,9 +32,9 @@ test('video sequence editor', async () => {
 
   await page.getByLabel('Prompt for segment 1').fill('Waves crash against the rocks as the camera pushes in.')
   await page.getByLabel('Length of segment 1').selectOption('3')
-  await page.getByRole('button', { name: 'Add next segment' }).click() // saves segment 1's draft first
+  await page.getByRole('button', { name: 'Continue the shot' }).click() // saves segment 1's draft first
   await expect(page.getByRole('region', { name: 'Segment 2' })).toBeVisible()
-  await expect(page.getByText('Starts from the last frame of segment 1')).toBeVisible()
+  await expect(page.getByText('Starts from the last frames of segment 1')).toBeVisible()
   await page.getByLabel('Prompt for segment 2').fill('The camera rises to the lamp.')
   await expect(page.getByRole('region', { name: 'Segment 1' }).getByRole('button', { name: 'Generate' })).toBeDisabled() // ComfyUI is down
   await expect(page.getByRole('button', { name: 'Stitch into one video' })).toBeDisabled()
@@ -50,9 +52,33 @@ test('video sequence editor', async () => {
   expect(v.image_url).toBeTruthy()
   expect(v.segments.map((s) => s.state)).toEqual(['empty', 'waiting'])
 
+  // a new shot: its own image, a fade through black from segment 2; it doesn't wait for segment 2
+  await page.getByRole('button', { name: 'Add a new shot' }).click()
+  const shot = page.getByRole('region', { name: 'Segment 3' })
+  await expect(shot).toBeVisible()
+  await expect(shot.getByLabel('Transition into segment 3')).toHaveValue('fade')
+  await shot.getByLabel('Transition into segment 3').selectOption('fadeblack')
+  await shot.getByLabel('Transition length for segment 3').selectOption('0.5')
+  await shot.locator('input[type=file]').setInputFiles({ name: 'harbour.png', mimeType: 'image/png', buffer: PNG })
+  await expect(shot.getByRole('img', { name: 'Segment 3 image' })).toBeVisible()
+  await expect(shot.getByText('Starts from its own image (a new shot)')).toBeVisible()
+
+  await page.getByLabel('Sound', { exact: true }).selectOption('generate')
+  await page.getByLabel('Same seed for every segment').click() // controlled: flips when the server answers
+  await expect(page.getByLabel('Same seed for every segment')).toBeChecked()
+  await expect(page.getByText(/\(locked\)/).first()).toBeVisible()
+  await page.getByLabel('Fade in').selectOption('1')
+  await expect
+    .poll(async () => {
+      const x = await apiCall<SeqView>(page, 'GET', `/sequences/${sid}`)
+      const s3 = x.segments[2]!
+      return [x.settings.sound, x.settings.seed_lock, x.settings.fade_in_s, s3.start, s3.transition, Boolean(s3.image_url), s3.state]
+    })
+    .toEqual(['generate', true, 1, 'new', 'fadeblack', true, 'empty'])
+
   await page.getByRole('button', { name: 'Back to videos' }).click()
   await expect(page.getByText('E2E Lighthouse')).toBeVisible()
-  await expect(page.getByText('0/2 segments')).toBeVisible()
+  await expect(page.getByText('0/3 segments')).toBeVisible()
   await apiCall(page, 'DELETE', `/sequences/${sid}`)
   await app.close()
 })

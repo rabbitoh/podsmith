@@ -21,7 +21,8 @@ export async function launch(opts: { firstRunDone?: boolean } = {}): Promise<Lau
   const app = await electron.launch({
     args: [resolve(__dirname, '..', 'out', 'main', 'index.js')],
     cwd: resolve(__dirname, '..'),
-    env: { ...env, PODSMITH_USER_DATA: userData, PODSMITH_DATA_DIR: dataDir, PODSMITH_E2E: '1' }
+    // off-screen and unfocused unless PODSMITH_E2E_SHOW=1 (to watch a run)
+    env: { ...env, PODSMITH_USER_DATA: userData, PODSMITH_DATA_DIR: dataDir, PODSMITH_E2E: '1', PODSMITH_E2E_BACKGROUND: env.PODSMITH_E2E_SHOW === '1' ? '0' : '1' }
   })
   const page = await app.firstWindow()
   return { app, page, dataDir }

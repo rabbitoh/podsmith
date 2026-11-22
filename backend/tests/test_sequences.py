@@ -3,6 +3,8 @@ the fake ComfyUI from test_video (real FFmpeg clips)."""
 
 from __future__ import annotations
 
+import subprocess
+from array import array
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +63,11 @@ def test_sequence_chains_segments_and_stitches(api: Api, tmp_path: Path, fake: F
     assert g1["pos"]["inputs"]["text"] == "waves crash on the rocks\n\ncinematic, golden hour"
     assert g1["keep"]["inputs"]["length"] == 48 and g1["empty"]["inputs"]["length"] == 49
     assert g1["last"]["inputs"]["batch_index"] == 48  # the frame after the clip seeds segment 2
+    assert "img1" not in g1 and "saveaudio" not in g1 and "mask" in g1  # one start image, silent audio kept
+    # segment 2 continues from segment 1's last 8 frames + hand-off frame, and drops those 8 again
+    assert "img8" in g2 and "img9" not in g2 and g2["pre"]["inputs"]["image"] == ["batch8", 0]
+    assert g2["empty"]["inputs"]["length"] == 8 + 48 + 1 and g2["keep"]["inputs"]["batch_index"] == 8
+    assert {f"podsmith_video_ctx_{k}.png" for k in range(1, 9)} <= set(fake.uploads)
     v = api.get(f"/sequences/{sid}")
     s1, s2 = v["segments"]
     assert s1["state"] == s2["state"] == "ready"
@@ -154,6 +161,125 @@ def test_failed_segment_records_the_error(api: Api, fake: FakeComfy, monkeypatch
     assert job["status"] == "failed"
     s = api.get(f"/sequences/{sid}")["segments"][0]
     assert s["state"] == "empty" and "rejected" in s["error"]
+
+
+def _pixel(path: str | Path, frame: int) -> tuple[int, ...]:
+    raw = subprocess.run([ffmpeg._exe("ffmpeg"), "-v", "error", "-i", str(path), "-vf",  # noqa: SLF001
+                          f"select=eq(n\\,{frame}),scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                          "-"], capture_output=True, check=True).stdout
+    return tuple(raw[:3])
+
+
+def _tone(path: str | Path, at_s: float) -> float:
+    """Frequency of a sine around ``at_s`` (zero crossings in 0.2 s)."""
+    raw = subprocess.run([ffmpeg._exe("ffmpeg"), "-v", "error", "-ss", f"{at_s}", "-t", "0.2", "-i", str(path),  # noqa: SLF001
+                          "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    s = array("h", raw)
+    return sum(1 for a, b in zip(s, s[1:], strict=False) if (a < 0) != (b < 0)) / 2 / 0.2
+
+
+def _audio_s(path: str | Path) -> float:
+    return float(next(s for s in ffmpeg.probe(Path(path))["streams"] if s["codec_type"] == "audio")["duration"])
+
+
+def test_generated_sound_seed_lock_and_soundtrack_mix(api: Api, tmp_path: Path, fake: FakeComfy) -> None:
+    v = api.post("/sequences", {"name": "Market", "size": "768x768"})
+    sid, s1 = v["id"], v["segments"][0]["id"]
+    api.put(f"/sequences/{sid}/segments/{s1}", {"prompt": "a busy market", "duration_s": 2})
+    v = api.put(f"/sequences/{sid}", {"sound": "generate"})
+    assert v["settings"]["sound"] == "generate"
+    s2 = api.post(f"/sequences/{sid}/segments", {"prompt": "a vendor shouts"})["segments"][1]["id"]
+    _render(api, sid)
+    g1, g2 = fake.prompts
+    assert "saveaudio" in g1 and "aud" not in g1  # LTX makes the sound
+    a, b = api.get(f"/sequences/{sid}")["segments"]
+    # each take's clip carries its own sound (the kept frames only), for its player
+    clip2 = Path(sq.get_segment(s2)["clip_path"])
+    assert abs(_audio_s(clip2) - 2.0) < 0.05 and abs(_tone(clip2, 1.0) - 400) < 20
+
+    out = api.post(f"/sequences/{sid}/stitch")["result"]
+    assert out["frames"] == 96 and abs(_audio_s(out["path"]) - 4.0) < 0.05
+    # segment 1's tone, then segment 2's: its lead-in sound crossfades under the end of segment 1
+    assert abs(_tone(out["path"], 0.8) - 300) < 20 and abs(_tone(out["path"], 3.0) - 400) < 20
+
+    # lock the seed: it starts from segment 1's, so only segment 2 goes out of date
+    v = api.put(f"/sequences/{sid}", {"seed_lock": True})
+    assert v["settings"]["seed"] == a["seed"] and [s["state"] for s in v["segments"]] == ["ready", "stale"]
+    assert v["segments"][1]["seed"] == a["seed"]
+    r = api.raw("POST", f"/sequences/{sid}/render", json={"segment_ids": [s1], "new_seed": True})
+    assert r.status_code == 400 and "locked" in r.text
+    _render(api, sid)
+    assert fake.prompts[-1]["n1"]["inputs"]["noise_seed"] == a["seed"] and len(fake.prompts) == 3
+    v = api.put(f"/sequences/{sid}", {"new_seed": True})
+    assert all(s["state"] == "stale" for s in v["segments"])
+    v = api.put(f"/sequences/{sid}", {"seed_lock": False})
+    # unlocked, each segment has the seed of its selected take again (here the locked one), so nothing goes stale
+    assert [s["state"] for s in v["segments"]] == ["ready", "ready"] and b["seed"] != a["seed"]
+    assert [s["seed"] for s in v["segments"]] == [a["seed"], a["seed"]]
+
+    # a soundtrack mixes under the generated sound, or replaces it
+    tone = tmp_path / "music.wav"
+    ffmpeg.run(["-f", "lavfi", "-i", "sine=frequency=1000:duration=10", str(tone)])
+    api.raw("POST", f"/sequences/{sid}/soundtrack", files=[("file", ("music.wav", tone.read_bytes(), "audio/wav"))])
+    api.put(f"/sequences/{sid}", {"soundtrack_mix": "replace"})
+    out = api.post(f"/sequences/{sid}/stitch")["result"]
+    assert abs(_tone(out["path"], 0.8) - 1000) < 30 and abs(_audio_s(out["path"]) - 4.0) < 0.05
+    api.put(f"/sequences/{sid}", {"soundtrack_mix": "quiet"})
+    out = api.post(f"/sequences/{sid}/stitch")["result"]
+    assert abs(_tone(out["path"], 0.8) - 300) < 40  # the generated sound stays on top
+    assert api.raw("PUT", f"/sequences/{sid}", json={"sound": "loud"}).status_code == 422
+
+    # back to silent: every take was made with sound, so all are out of date
+    v = api.put(f"/sequences/{sid}", {"sound": "silent"})
+    assert all(s["state"] == "stale" for s in v["segments"])
+
+
+def test_new_shot_from_an_image_with_a_transition(api: Api, tmp_path: Path, fake: FakeComfy) -> None:
+    v = api.post("/sequences", {"name": "Two places", "size": "768x768"})
+    sid, s1 = v["id"], v["segments"][0]["id"]
+    api.raw("POST", f"/sequences/{sid}/image", files=[("file", ("a.png", _png(tmp_path / "a.png", "navy"), "image/png"))])
+    api.put(f"/sequences/{sid}/segments/{s1}", {"prompt": "a lighthouse at dusk", "duration_s": 2})
+    v = api.post(f"/sequences/{sid}/segments", {"prompt": "a harbour at night", "start": "new", "transition": "fadeblack"})
+    seg2 = v["segments"][1]
+    # a new shot doesn't wait for the segment before
+    assert seg2["start"] == "new" and seg2["state"] == "empty" and seg2["transition"] == "fadeblack"
+    r = api.raw("POST", f"/sequences/{sid}/segments/{seg2['id']}/image",
+                files=[("file", ("b.png", _png(tmp_path / "b.png", "orange"), "image/png"))])
+    seg2 = r.json()["segments"][1]
+    assert seg2["image_url"] and seg2["start_url"] == seg2["image_url"]
+    v = api.put(f"/sequences/{sid}/segments/{seg2['id']}", {"transition_s": 0.5})
+    assert v["total_s"] == pytest.approx((48 + 48 - 12) / 24)  # the transition overlaps the two clips
+
+    _render(api, sid, segment_ids=[seg2["id"]])  # on its own: segment 1 isn't needed
+    assert len(fake.prompts) == 1
+    g = fake.prompts[0]
+    assert g["i2v1"]["inputs"]["bypass"] is False and "img1" not in g and g["keep"]["inputs"]["batch_index"] == 0
+    _render(api, sid)
+    first_take = api.get(f"/sequences/{sid}")["segments"][1]["take_id"]
+    _render(api, sid, segment_ids=[s1], new_seed=True)  # a new take of segment 1 doesn't touch the new shot
+    v = api.get(f"/sequences/{sid}")
+    assert [s["state"] for s in v["segments"]] == ["ready", "ready"] and v["segments"][1]["take_id"] == first_take
+
+    api.put(f"/sequences/{sid}", {"fade_in_s": 0.5, "fade_out_s": 0.5})
+    out = api.post(f"/sequences/{sid}/stitch")["result"]
+    assert out["frames"] == 84 and int(_video(out["path"])["nb_frames"]) == 84
+    assert sum(_pixel(out["path"], 0)) < 30  # fades in from black
+    assert sum(_pixel(out["path"], 41)) < 60  # the middle of the fade through black
+    assert sum(_pixel(out["path"], 24)) > 100 and sum(_pixel(out["path"], 60)) > 100
+
+    # a new shot without an image is made from its prompt alone; a cut needs no re-encode
+    api.delete(f"/sequences/{sid}/segments/{seg2['id']}/image")
+    v = api.put(f"/sequences/{sid}/segments/{seg2['id']}", {"transition": "cut"})
+    assert v["segments"][1]["state"] == "stale" and v["segments"][1]["start_url"] is None
+    _render(api, sid)
+    assert fake.prompts[-1]["i2v1"]["inputs"]["bypass"] is True
+    api.put(f"/sequences/{sid}", {"fade_in_s": 0, "fade_out_s": 0})
+    assert api.post(f"/sequences/{sid}/stitch")["result"]["frames"] == 96
+
+    # switching back to continuing makes it depend on segment 1 again
+    v = api.put(f"/sequences/{sid}/segments/{seg2['id']}", {"start": "continue"})
+    assert v["segments"][1]["start"] == "continue" and v["segments"][1]["state"] == "stale"
+    assert api.raw("PUT", f"/sequences/{sid}/segments/{seg2['id']}", json={"transition": "spin"}).status_code == 422
 
 
 def test_speed_estimate_ignores_comfyui_cold_start(api: Api) -> None:

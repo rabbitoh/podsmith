@@ -20,6 +20,8 @@ export interface SegmentTake {
   current: boolean
 }
 
+export type Transition = 'cut' | 'fade' | 'fadeblack' | 'fadewhite' | 'wipeleft' | 'slideleft' | 'circleopen'
+
 export interface Segment {
   id: string
   index: number
@@ -27,6 +29,10 @@ export interface Segment {
   duration_s: number
   seconds: number
   seed: number
+  start: 'continue' | 'new'
+  image_url: string | null
+  transition: Transition
+  transition_s: number
   status: SegmentStatus
   state: SegmentState
   error: string | null
@@ -53,10 +59,23 @@ export interface SequenceExport {
   created_at: string
 }
 
+export type SoundtrackMix = 'quiet' | 'half' | 'full' | 'replace'
+
+export interface SequenceSettings {
+  size: string
+  style: string
+  sound: 'silent' | 'generate'
+  seed_lock: boolean
+  seed: number
+  fade_in_s: number
+  fade_out_s: number
+  soundtrack_mix: SoundtrackMix
+}
+
 export interface SequenceView {
   id: string
   name: string
-  settings: { size: string; style: string }
+  settings: SequenceSettings
   updated_at: string
   sizes: { value: string; label: string }[]
   image_url: string | null
@@ -85,4 +104,15 @@ export const SIZE_OPTIONS = [
   { value: '704x1280', label: 'Vertical HD (704×1280)' },
   { value: '512x960', label: 'Vertical, faster (512×960)' },
   { value: '768x768', label: 'Square (768×768)' }
+]
+
+// mirrors podsmith.video.joins.TRANSITIONS
+export const TRANSITION_OPTIONS: { value: Transition; label: string }[] = [
+  { value: 'cut', label: 'Cut' },
+  { value: 'fade', label: 'Crossfade' },
+  { value: 'fadeblack', label: 'Fade through black' },
+  { value: 'fadewhite', label: 'Fade through white' },
+  { value: 'wipeleft', label: 'Wipe' },
+  { value: 'slideleft', label: 'Slide' },
+  { value: 'circleopen', label: 'Circle open' }
 ]

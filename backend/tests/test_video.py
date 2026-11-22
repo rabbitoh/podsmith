@@ -55,17 +55,40 @@ def test_chunks_cover_every_frame_and_say_where_to_start() -> None:
 
 
 def test_graph_trims_to_keep_and_hands_off_the_next_frame() -> None:
-    spec = ltx.ChunkSpec(image="i.png", audio="a.wav", prompt="p", width=1280, height=704, frames=217, keep=210, fps=24,
-                         seed=1, prefix="podsmith/x")
+    spec = ltx.ChunkSpec(images=["i.png"], audio="a.wav", prompt="p", width=1280, height=704, frames=217, keep=210,
+                         fps=24, seed=1, prefix="podsmith/x")
     g = ltx.build(spec)
     assert g["keep"]["inputs"]["length"] == 210
     assert g["last"]["inputs"]["batch_index"] == 210
     assert g["empty"]["inputs"]["width"] == 640 and g["empty"]["inputs"]["length"] == 217
     assert g["trim"]["inputs"]["duration"] == pytest.approx(216 / 24)
+    assert g["pre"]["inputs"]["image"] == ["img", 0] and "saveaudio" not in g
     with pytest.raises(ValueError):
         ltx.build(SimpleNamespace(**{**spec.__dict__, "frames": 216}))  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         ltx.build(SimpleNamespace(**{**spec.__dict__, "width": 1280, "height": 720}))  # type: ignore[arg-type]
+    with pytest.raises(ValueError):  # start frames must fill whole latent frames: 1 + 8k
+        ltx.build(SimpleNamespace(**{**spec.__dict__, "images": ["a.png", "b.png"]}))  # type: ignore[arg-type]
+
+
+def test_graph_continues_from_frames_and_can_generate_sound() -> None:
+    frames = [f"f{k}.png" for k in range(9)]
+    spec = ltx.ChunkSpec(images=frames, audio=None, prompt="p", width=1280, height=704, frames=129, keep=120, fps=24,
+                         seed=1, prefix="podsmith/x", skip=8)
+    g = ltx.build(spec)
+    # nine frames batched in order into the preprocess -> image-to-video nodes
+    assert g["pre"]["inputs"]["image"] == ["batch8", 0]
+    assert g["batch1"]["inputs"] == {"image1": ["img", 0], "image2": ["img1", 0]}
+    assert [g["img"]["inputs"]["image"]] + [g[f"img{k}"]["inputs"]["image"] for k in range(1, 9)] == frames
+    # the 8 overlap frames are dropped; the hand-off is the frame after the kept ones
+    assert g["keep"]["inputs"]["batch_index"] == 8 and g["keep"]["inputs"]["length"] == 120
+    assert g["last"]["inputs"]["batch_index"] == 128
+    # generated sound: an empty audio latent sampled with the video, decoded and saved
+    assert g["av1"]["inputs"]["audio_latent"] == ["aempty", 0] and "aud" not in g and "mask" not in g
+    assert g["aempty"]["inputs"]["frames_number"] == 129
+    assert g["adec"]["inputs"]["samples"] == ["sep2", 1] and g["saveaudio"]["inputs"]["audio"] == ["adec", 0]
+    with pytest.raises(ValueError):  # no frame left after the kept ones for the hand-off
+        ltx.build(SimpleNamespace(**{**spec.__dict__, "keep": 121}))  # type: ignore[arg-type]
 
 
 # ---- render against a fake ComfyUI ---------------------------------------------------------------------------------
@@ -93,15 +116,22 @@ class FakeComfy:
             g = json.loads(req.content)["prompt"]
             pid = f"p{len(self.prompts)}"
             self.prompts.append(g)
-            keep, w, h = g["keep"]["inputs"]["length"], g["mask"]["inputs"]["width"], g["mask"]["inputs"]["height"]
+            keep, w, h = g["keep"]["inputs"]["length"], g["empty"]["inputs"]["width"] * 2, g["empty"]["inputs"]["height"] * 2
             mp4, png = self.out / f"{pid}.mp4", self.out / f"{pid}.png"
             colour = ["red", "green", "blue", "white"][len(self.prompts) % 4]
             ffmpeg.run(["-f", "lavfi", "-i", f"color=c={colour}:s={w}x{h}:r=24", "-frames:v", str(keep), "-c:v", "libx264",
                         "-pix_fmt", "yuv420p", str(mp4)])
             ffmpeg.run(["-f", "lavfi", "-i", f"color=c={colour}:s={w}x{h}", "-frames:v", "1", str(png)])
-            self.history[pid] = {"status": {"status_str": "success", "completed": True}, "outputs": {
+            outputs: dict[str, Any] = {
                 "save": {"gifs": [{"filename": mp4.name, "subfolder": "", "type": "output", "metadata": {"frame_count": keep}}]},
-                "savelast": {"images": [{"filename": png.name, "subfolder": "", "type": "output"}]}}}
+                "savelast": {"images": [{"filename": png.name, "subfolder": "", "type": "temp"}]}}
+            if "saveaudio" in g:  # generated sound: a tone per prompt, covering every generated frame (as LTX does)
+                flac = self.out / f"{pid}.flac"
+                dur = g["empty"]["inputs"]["length"] / 24
+                ffmpeg.run(["-f", "lavfi", "-i", f"sine=frequency={200 + 100 * len(self.prompts)}:duration={dur}",
+                            "-ar", "44100", "-ac", "2", str(flac)])
+                outputs["saveaudio"] = {"audio": [{"filename": flac.name, "subfolder": "", "type": "temp"}]}
+            self.history[pid] = {"status": {"status_str": "success", "completed": True}, "outputs": outputs}
             return httpx.Response(200, json={"prompt_id": pid})
         if path.startswith("/history/"):
             pid = path.rsplit("/", 1)[1]

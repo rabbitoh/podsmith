@@ -7,12 +7,26 @@ import { Icon } from '../../components/icons'
 import { Badge, Button, ConfirmDialog, ErrorBox, Field, IconButton, Input, Progress, Section, Select, Spinner, Textarea } from '../../components/ui'
 import { toast, useUi } from '../../stores/ui'
 import { ComfyPanel, useComfyStatus } from '../video/ComfyPanel'
-import type { Segment, SequenceView, StitchResult } from './types'
+import { TRANSITION_OPTIONS } from './types'
+import type { Segment, SequenceView, SoundtrackMix, StitchResult } from './types'
 
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp'
 const AUDIO_ACCEPT = '.wav,.mp3,.flac,.m4a,.aac,.ogg,.opus'
 const LENGTHS = [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20]
+const FADES = [0, 0.5, 1, 2, 3]
+const TRANSITION_LENGTHS = [0.25, 0.5, 1, 1.5, 2, 3]
+const MIX_OPTIONS: { value: SoundtrackMix; label: string }[] = [
+  { value: 'quiet', label: 'Quietly under the LTX sound (30%)' },
+  { value: 'half', label: 'Under the LTX sound (50%)' },
+  { value: 'full', label: 'At full volume with the LTX sound' },
+  { value: 'replace', label: 'Instead of the LTX sound' }
+]
 type Flush = () => Promise<void>
+
+/** The options plus ``v`` if it isn't one of them (a value set elsewhere stays selectable). */
+function withValue(options: number[], v: number): number[] {
+  return options.includes(v) ? options : [...options, v].sort((a, b) => a - b)
+}
 
 function fmtLen(s: number): string {
   if (s < 60) return `${Math.round(s * 10) / 10} s`
@@ -143,17 +157,7 @@ export default function SequencePage({ id }: { id: string }) {
         <div className="max-w-6xl mx-auto p-6 grid grid-cols-[1fr_360px] gap-5 items-start">
           <div className="flex flex-col gap-4">
             <StartImage view={v} onView={set} />
-            <Section title="Style">
-              <Field label="Added to every segment's prompt" hint="Keeps the look consistent from segment to segment. Changing it puts generated segments out of date.">
-                <Textarea
-                  key={v.settings.style}
-                  rows={2}
-                  defaultValue={v.settings.style}
-                  placeholder="e.g. cinematic, 35 mm film, soft golden-hour light, shallow depth of field"
-                  onBlur={(e) => e.target.value !== v.settings.style && void call(() => api.put<SequenceView>(`/sequences/${id}`, { style: e.target.value }), 'Could not save the style')}
-                />
-              </Field>
-            </Section>
+            <LookAndSound view={v} onSave={(patch, what) => void call(() => api.put<SequenceView>(`/sequences/${id}`, patch), what)} />
 
             {segs.map((s) => (
               <SegmentCard
@@ -161,23 +165,39 @@ export default function SequencePage({ id }: { id: string }) {
                 sid={id}
                 seg={s}
                 hasImage={Boolean(v.image_url)}
+                size={v.settings.size}
+                seedLocked={v.settings.seed_lock}
                 canGenerate={comfyOk}
                 register={register}
                 onView={set}
                 onGenerate={(newSeed) => generate({ segment_ids: [s.id], new_seed: newSeed })}
               />
             ))}
-            <Button
-              size="lg"
-              icon={<Icon.Plus size={15} />}
-              onClick={async () => {
-                await flushAll()
-                await call(() => api.post<SequenceView>(`/sequences/${id}/segments`, {}), 'Could not add a segment')
-              }}
-            >
-              Add next segment
-            </Button>
-            <div className="text-xs text-faint -mt-2 text-center">The new segment starts from the last frame of segment {segs.length || 1}.</div>
+            <div className="grid grid-cols-2 gap-3">
+              <Button
+                size="lg"
+                icon={<Icon.Plus size={15} />}
+                onClick={async () => {
+                  await flushAll()
+                  await call(() => api.post<SequenceView>(`/sequences/${id}/segments`, {}), 'Could not add a segment')
+                }}
+              >
+                Continue the shot
+              </Button>
+              <Button
+                size="lg"
+                icon={<Icon.Image size={15} />}
+                onClick={async () => {
+                  await flushAll()
+                  await call(() => api.post<SequenceView>(`/sequences/${id}/segments`, { start: 'new', transition: 'fade' }), 'Could not add a shot')
+                }}
+              >
+                Add a new shot
+              </Button>
+            </div>
+            <div className="text-xs text-faint -mt-2 text-center">
+              Continuing picks up from the last frames of segment {segs.length || 1}. A new shot starts from a new image (or its prompt alone), with a cut or transition from the one before.
+            </div>
           </div>
 
           <div className="flex flex-col gap-4 sticky top-0">
@@ -224,7 +244,7 @@ export default function SequencePage({ id }: { id: string }) {
               </div>
             </Section>
 
-            <Soundtrack view={v} onView={set} />
+            <Soundtrack view={v} onView={set} onSave={(patch, what) => void call(() => api.put<SequenceView>(`/sequences/${id}`, patch), what)} />
 
             <Section
               title="Stitch"
@@ -237,9 +257,22 @@ export default function SequencePage({ id }: { id: string }) {
               }
             >
               <div className="flex flex-col gap-3">
+                <div className="grid grid-cols-2 gap-2">
+                  {(['fade_in_s', 'fade_out_s'] as const).map((k) => (
+                    <Field key={k} label={k === 'fade_in_s' ? 'Fade in from black' : 'Fade out to black'}>
+                      <Select
+                        ariaLabel={k === 'fade_in_s' ? 'Fade in' : 'Fade out'}
+                        className="h-8 text-xs"
+                        value={String(v.settings[k])}
+                        options={withValue(FADES, v.settings[k]).map((n) => ({ value: String(n), label: n ? `${n} s` : 'Off' }))}
+                        onChange={(x) => void call(() => api.put<SequenceView>(`/sequences/${id}`, { [k]: Number(x) }), 'Could not save the fade')}
+                      />
+                    </Field>
+                  ))}
+                </div>
                 {stale.length > 0 && (
                   <div className="text-xs text-warning">
-                    Segment {stale.join(', ')} {stale.length === 1 ? 'is' : 'are'} out of date: there will be a visible jump where {stale.length === 1 ? 'it starts' : 'they start'}. Generate {stale.length === 1 ? 'it' : 'them'} again for a seamless join.
+                    Segment {stale.join(', ')} {stale.length === 1 ? 'is' : 'are'} out of date, so {stale.length === 1 ? 'it' : 'they'} won&apos;t match {stale.length === 1 ? 'its' : 'their'} settings, and a continuing shot will jump where {stale.length === 1 ? 'it starts' : 'they start'}. Generate {stale.length === 1 ? 'it' : 'them'} again first.
                   </div>
                 )}
                 <Button variant={generatedAll && !active ? 'primary' : 'secondary'} icon={<Icon.Layers size={14} />} loading={stitching} disabled={!generatedAll} onClick={() => void stitch()}>
@@ -358,7 +391,7 @@ function StartImage({ view, onView }: { view: SequenceView; onView: (v: Sequence
   )
 }
 
-function Soundtrack({ view, onView }: { view: SequenceView; onView: (v: SequenceView) => void }) {
+function Soundtrack({ view, onView, onSave }: { view: SequenceView; onView: (v: SequenceView) => void; onSave: (patch: Record<string, unknown>, what: string) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const { busy, upload } = useUpload(onView, 'audio file')
   const path = `/sequences/${view.id}/soundtrack`
@@ -387,13 +420,82 @@ function Soundtrack({ view, onView }: { view: SequenceView; onView: (v: Sequence
               </IconButton>
             </div>
             <audio controls className="w-full h-8" src={fileUrl(view.soundtrack.url)} />
+            {view.settings.sound === 'generate' && (
+              <Select ariaLabel="Soundtrack mix" className="h-8 text-xs" value={view.settings.soundtrack_mix} options={MIX_OPTIONS} onChange={(x) => onSave({ soundtrack_mix: x }, 'Could not save the mix')} />
+            )}
           </>
         ) : (
           <Button size="sm" icon={<Icon.Upload size={12} />} loading={busy} onClick={() => input.current?.click()}>
             Add audio
           </Button>
         )}
-        <div className="text-xs text-faint">Optional. Laid under the stitched video and cut or padded with silence to fit. Without it the video is silent. A Podsmith episode export works well here.</div>
+        <div className="text-xs text-faint">
+          Optional. Laid under the stitched video and cut or padded with silence to fit.{' '}
+          {view.settings.sound === 'generate' ? 'Choose how it sits with the sound LTX makes.' : 'Without it the video is silent.'} A Podsmith episode export works well here.
+        </div>
+      </div>
+    </Section>
+  )
+}
+
+function LookAndSound({ view, onSave }: { view: SequenceView; onSave: (patch: Record<string, unknown>, what: string) => void }) {
+  const st = view.settings
+  return (
+    <Section title="Look & sound">
+      <div className="flex flex-col gap-3">
+        <Field label="Style, added to every segment's prompt" hint="Keeps the look consistent from segment to segment. Changing it puts generated segments out of date.">
+          <Textarea
+            key={st.style}
+            rows={2}
+            defaultValue={st.style}
+            placeholder="e.g. cinematic, 35 mm film, soft golden-hour light, shallow depth of field"
+            onBlur={(e) => e.target.value !== st.style && onSave({ style: e.target.value }, 'Could not save the style')}
+          />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field
+            label="Sound"
+            hint={
+              st.sound === 'generate'
+                ? 'LTX makes sound to match each segment: ambience, effects, voices. Describe it in the prompt, e.g. “waves crash, gulls cry”.'
+                : 'The picture moves freely with no sound of its own. Add a soundtrack below if you like.'
+            }
+          >
+            <Select
+              ariaLabel="Sound"
+              value={st.sound}
+              options={[
+                { value: 'silent', label: 'Silent (add a soundtrack)' },
+                { value: 'generate', label: 'LTX makes the sound' }
+              ]}
+              onChange={(x) => onSave({ sound: x }, 'Could not change the sound')}
+            />
+          </Field>
+          <Field
+            label="Seed"
+            hint={
+              st.seed_lock
+                ? 'Every segment uses this seed, which can help the sound and look stay alike from segment to segment. New takes are off while it’s locked.'
+                : 'Each segment has its own seed; a new take picks a new one.'
+            }
+          >
+            <div className="flex items-center gap-2 h-9">
+              <label className="flex items-center gap-1.5 text-sm">
+                <input type="checkbox" aria-label="Same seed for every segment" checked={st.seed_lock} onChange={(e) => onSave({ seed_lock: e.target.checked }, 'Could not change the seed')} />
+                Same for every segment
+              </label>
+              {st.seed_lock && (
+                <>
+                  <span className="mono text-xs text-muted">{st.seed}</span>
+                  <IconButton label="New seed for every segment" onClick={() => onSave({ new_seed: true }, 'Could not change the seed')}>
+                    <Icon.Refresh size={12} />
+                  </IconButton>
+                </>
+              )}
+            </div>
+          </Field>
+        </div>
+        <div className="text-[11px] text-faint">Changing the sound or the seed puts generated segments out of date; their takes are kept, so changing back brings them back.</div>
       </div>
     </Section>
   )
@@ -412,6 +514,8 @@ function SegmentCard({
   sid,
   seg,
   hasImage,
+  size,
+  seedLocked,
   canGenerate,
   register,
   onView,
@@ -420,6 +524,8 @@ function SegmentCard({
   sid: string
   seg: Segment
   hasImage: boolean
+  size: string
+  seedLocked: boolean
   canGenerate: boolean
   register: (id: string, f: Flush | null) => void
   onView: (v: SequenceView) => void
@@ -477,7 +583,18 @@ function SegmentCard({
       setStarting(false)
     }
   }
-  const from = seg.index === 0 ? (hasImage ? 'your start image' : 'its prompt alone (no start image)') : `the last frame of segment ${seg.index}`
+  const newShot = seg.index > 0 && seg.start === 'new'
+  const from =
+    seg.index === 0
+      ? hasImage
+        ? 'your start image'
+        : 'its prompt alone (no start image)'
+      : newShot
+        ? seg.image_url
+          ? 'its own image (a new shot)'
+          : 'its prompt alone (a new shot)'
+        : `the last frames of segment ${seg.index}`
+  const [w, h] = size.split('x').map(Number)
 
   return (
     <section className="rounded-lg border border-border bg-surface" aria-label={`Segment ${seg.index + 1}`}>
@@ -498,11 +615,50 @@ function SegmentCard({
           <Icon.Trash size={13} />
         </IconButton>
       </div>
+      {seg.index > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pt-3 text-xs">
+          <Select
+            ariaLabel={`How segment ${seg.index + 1} starts`}
+            className="h-7 text-xs w-[240px]"
+            value={seg.start}
+            options={[
+              { value: 'continue', label: `Continue from segment ${seg.index}` },
+              { value: 'new', label: 'New shot (new image)' }
+            ]}
+            onChange={(x) => save({ start: x }, 'Could not change how it starts')}
+          />
+          {newShot && (
+            <>
+              <span className="text-muted ml-2">Transition in</span>
+              <Select
+                ariaLabel={`Transition into segment ${seg.index + 1}`}
+                className="h-7 text-xs w-[170px]"
+                value={seg.transition}
+                options={TRANSITION_OPTIONS}
+                onChange={(x) => save({ transition: x }, 'Could not change the transition')}
+              />
+              {seg.transition !== 'cut' && (
+                <Select
+                  ariaLabel={`Transition length for segment ${seg.index + 1}`}
+                  className="h-7 text-xs w-[84px]"
+                  value={String(seg.transition_s)}
+                  options={withValue(TRANSITION_LENGTHS, seg.transition_s).map((n) => ({ value: String(n), label: `${n} s` }))}
+                  onChange={(x) => save({ transition_s: Number(x) }, 'Could not change the transition')}
+                />
+              )}
+            </>
+          )}
+        </div>
+      )}
       <div className="p-3 grid grid-cols-[176px_1fr] gap-3">
         <div className="flex flex-col gap-1">
-          <div className="aspect-video rounded-md overflow-hidden bg-surface-2 border border-border flex items-center justify-center text-faint">
-            {seg.start_url ? <img src={fileUrl(seg.start_url)} alt={`Segment ${seg.index + 1} first frame`} className="w-full h-full object-cover" /> : <span className="text-[11px] text-center px-2">{seg.index === 0 ? 'Text only' : `After segment ${seg.index}`}</span>}
-          </div>
+          {newShot ? (
+            <ShotImage seg={seg} base={base} aspect={`${w} / ${h}`} onView={onView} />
+          ) : (
+            <div className="rounded-md overflow-hidden bg-surface-2 border border-border flex items-center justify-center text-faint" style={{ aspectRatio: `${w} / ${h}`, maxHeight: 200 }}>
+              {seg.start_url ? <img src={fileUrl(seg.start_url)} alt={`Segment ${seg.index + 1} first frame`} className="w-full h-full object-cover" /> : <span className="text-[11px] text-center px-2">{seg.index === 0 ? 'Text only' : `After segment ${seg.index}`}</span>}
+            </div>
+          )}
           <div className="text-[11px] text-faint">Starts from {from}</div>
         </div>
         <div className="flex flex-col gap-2 min-w-0">
@@ -513,7 +669,7 @@ function SegmentCard({
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => void flush().catch((e: unknown) => toast.error('Could not save the prompt', errorMessage(e)))}
             placeholder={
-              seg.index === 0
+              seg.index === 0 || newShot
                 ? 'What happens in these seconds? e.g. Waves crash against the rocks below the lighthouse as the camera slowly pushes in; spray drifts across the frame.'
                 : 'What happens next? e.g. The camera rises past the lighthouse lamp as it flickers on, revealing the stormy sea behind.'
             }
@@ -540,7 +696,14 @@ function SegmentCard({
             )}
           </span>
         ) : seg.status === 'ready' ? (
-          <Button size="sm" icon={<Icon.Refresh size={12} />} loading={starting} disabled={!canGenerate} onClick={() => void run(true)} title="Generate again with a new seed. The current take is kept.">
+          <Button
+            size="sm"
+            icon={<Icon.Refresh size={12} />}
+            loading={starting}
+            disabled={!canGenerate || seedLocked}
+            onClick={() => void run(true)}
+            title={seedLocked ? 'The seed is locked for this video (Look & sound). Unlock it for a new take.' : 'Generate again with a new seed. The current take is kept.'}
+          >
             New take
           </Button>
         ) : (
@@ -548,7 +711,7 @@ function SegmentCard({
             <Button size="sm" variant="primary" icon={<Icon.Film size={12} />} loading={starting} disabled={!canGenerate || !draft.trim()} onClick={() => void run(false)}>
               {seg.status === 'stale' ? 'Update' : 'Generate'}
             </Button>
-            {seg.status === 'stale' && (
+            {seg.status === 'stale' && !seedLocked && (
               <Button size="sm" variant="ghost" disabled={!canGenerate || !draft.trim()} onClick={() => void run(true)}>
                 Update with a new seed
               </Button>
@@ -569,8 +732,9 @@ function SegmentCard({
             </IconButton>
           </div>
         )}
-        <span className="text-[11px] text-faint mono" title="The random seed for this segment. A new take picks a new one.">
+        <span className="text-[11px] text-faint mono" title={seedLocked ? 'Every segment uses the video’s seed (Look & sound).' : 'The random seed for this segment. A new take picks a new one.'}>
           seed {seg.seed}
+          {seedLocked ? ' (locked)' : ''}
         </span>
       </div>
       <ConfirmDialog
@@ -581,5 +745,54 @@ function SegmentCard({
         onConfirm={remove}
       />
     </section>
+  )
+}
+
+function ShotImage({ seg, base, aspect, onView }: { seg: Segment; base: string; aspect: string; onView: (v: SequenceView) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const { busy, upload } = useUpload(onView, 'image')
+  const path = `${base}/image`
+  return (
+    <>
+      <button
+        className="relative rounded-md overflow-hidden border border-dashed border-border hover:border-accent flex items-center justify-center bg-surface-2"
+        style={{ aspectRatio: aspect, maxHeight: 200 }}
+        aria-label={seg.image_url ? `Replace the image for segment ${seg.index + 1}` : `Add an image for segment ${seg.index + 1}`}
+        onClick={() => input.current?.click()}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault()
+          const f = e.dataTransfer.files[0]
+          if (f) void upload(path, f)
+        }}
+      >
+        {busy ? (
+          <Spinner />
+        ) : seg.image_url ? (
+          <img src={fileUrl(seg.image_url)} alt={`Segment ${seg.index + 1} image`} className="w-full h-full object-cover" />
+        ) : (
+          <span className="text-[11px] text-muted flex flex-col items-center gap-1 px-2 text-center">
+            <Icon.Upload size={16} />
+            Drop or choose an image
+          </span>
+        )}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept={IMAGE_ACCEPT}
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) void upload(path, f)
+          e.target.value = ''
+        }}
+      />
+      {seg.image_url && (
+        <button className="text-accent text-[11px] self-start" onClick={() => void api.del<SequenceView>(path).then(onView, (e: unknown) => toast.error('Could not remove', errorMessage(e)))}>
+          Remove image
+        </button>
+      )}
+    </>
   )
 }

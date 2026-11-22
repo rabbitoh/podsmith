@@ -48,6 +48,9 @@ function startBackend(): Promise<BackendInfo> {
 }
 
 function createWindow(): void {
+  // e2e runs open the window off-screen, unfocused and off the taskbar so tests don't take over the desktop.
+  // It stays "shown" (not minimized), so the page keeps rendering and Playwright's checks behave as normal.
+  const background = process.env.PODSMITH_E2E === '1' && process.env.PODSMITH_E2E_BACKGROUND === '1'
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -57,16 +60,22 @@ function createWindow(): void {
     title: 'Podsmith',
     autoHideMenuBar: true,
     show: false,
+    ...(background ? { x: -20000, y: -20000, skipTaskbar: true } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
-      spellcheck: true
+      spellcheck: true,
+      ...(background ? { backgroundThrottling: false } : {})
     }
   })
-  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  mainWindow.once('ready-to-show', () => {
+    if (!background) return mainWindow?.show()
+    mainWindow?.setPosition(-20000, -20000)
+    mainWindow?.showInactive()
+  })
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   mainWindow.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith('http://localhost') && !url.startsWith('file://')) e.preventDefault()

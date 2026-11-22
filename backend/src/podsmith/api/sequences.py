@@ -41,8 +41,10 @@ def view(sid: str) -> dict[str, Any]:
         takes = s.get("takes") or []
         segs.append({
             "id": s["id"], "index": ln.index, "prompt": s.get("prompt") or "", "duration_s": s["duration_s"],
-            "seed": s["seed"], "seconds": round(sq.keep_frames(s["duration_s"]) / sq.FPS, 3), "status": ln.status,
-            "state": state, "error": s.get("error"), "start_url": sq.stamped_url(ln.start),
+            "seed": sq.seed_of(seq, s), "seconds": round(sq.keep_frames(s["duration_s"]) / sq.FPS, 3),
+            "status": ln.status, "state": state, "error": s.get("error"), "start_url": sq.stamped_url(ln.start),
+            "start": "new" if ln.new_shot else "continue", "image_url": sq.stamped_url(s.get("image_path")),
+            "transition": s.get("transition") or "cut", "transition_s": s.get("transition_s") or 1.0,
             "clip_url": sq.stamped_url(s.get("clip_path")), "last_url": sq.stamped_url(s.get("last_path")),
             "take_id": s.get("take_id"),
             "takes": [{"id": t["id"], "seed": t["seed"], "created_at": t["created_at"], "prompt": t.get("prompt", ""),
@@ -56,7 +58,7 @@ def view(sid: str) -> dict[str, Any]:
         "soundtrack": {"name": _sound_name(sound), "url": sq.stamped_url(sound)}
         if sound and Path(sound).exists() else None,
         "segments": segs,
-        "total_s": round(sum(x["seconds"] for x in segs), 3),
+        "total_s": round(sq.timeline_frames(links) / sq.FPS, 3),
         "estimated_s": round(todo_s * render.sec_per_s()),
         "jobs": [{"id": j["id"], "status": j["status"], "progress": j.get("progress") or 0, "message": j.get("message"),
                   "segment_ids": (j.get("payload") or {}).get("segment_ids", [])} for j in jobs],
@@ -116,7 +118,12 @@ async def _save_upload(file: UploadFile, folder: Path, stem: str, allowed: set[s
 async def upload_image(sid: str, file: UploadFile = File(...)) -> dict[str, Any]:
     """The first frame of the video. Replacing it puts every segment out of date (they all start from it)."""
     sq.get(sid)
-    folder = sq.root(services().cfg.data_dir, sid)
+    sq.set_file(sid, "image", await _save_image(file, sq.root(services().cfg.data_dir, sid)))
+    return view(sid)
+
+
+async def _save_image(file: UploadFile, folder: Path) -> Path:
+    """Save an uploaded image as ``folder/image.png``."""
     raw = await _save_upload(file, folder, "image", IMAGE_EXT, "The image")
     dst = folder / "image.png"
     tmp = folder / ".image.png"
@@ -127,8 +134,7 @@ async def upload_image(sid: str, file: UploadFile = File(...)) -> dict[str, Any]
     finally:
         raw.unlink(missing_ok=True)
     tmp.replace(dst)
-    sq.set_file(sid, "image", dst)
-    return view(sid)
+    return dst
 
 
 @router.delete("/sequences/{sid}/image")
@@ -168,7 +174,8 @@ def delete_soundtrack(sid: str) -> dict[str, Any]:
 def add_segment(sid: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     sq.get(sid)
     sq.add_segment(sid, body.get("after_id"), str(body.get("prompt") or ""),
-                   float(body["duration_s"]) if body.get("duration_s") is not None else None)
+                   float(body["duration_s"]) if body.get("duration_s") is not None else None,
+                   start=body.get("start") or "continue", transition=body.get("transition") or "cut")
     return view(sid)
 
 
@@ -185,6 +192,22 @@ def delete_segment(sid: str, seg_id: str) -> dict[str, Any]:
     if sq.rendering_now(sid) == seg_id:
         raise PodsmithError("BUSY", "That segment is being generated; stop the render first", 409)
     sq.delete_segment(seg_id)
+    return view(sid)
+
+
+@router.post("/sequences/{sid}/segments/{seg_id}/image")
+async def upload_segment_image(sid: str, seg_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    """The image a new-shot segment starts from."""
+    _own(sid, seg_id)
+    folder = sq.root(services().cfg.data_dir, sid, "segments", seg_id)
+    sq.set_segment_image(seg_id, await _save_image(file, folder))
+    return view(sid)
+
+
+@router.delete("/sequences/{sid}/segments/{seg_id}/image")
+def delete_segment_image(sid: str, seg_id: str) -> dict[str, Any]:
+    _own(sid, seg_id)
+    sq.set_segment_image(seg_id, None)
     return view(sid)
 
 
@@ -210,6 +233,8 @@ def start_render(sid: str, body: dict[str, Any] = Body(default={})) -> dict[str,
         for seg_id in ids:
             _own(sid, seg_id)
         if body.get("new_seed"):
+            if seq["settings"].get("seed_lock"):
+                raise PodsmithError("SEED_LOCKED", "The seed is locked for this video: unlock it for a new take", 400)
             for seg_id in ids:
                 sq.update_segment(seg_id, {"new_seed": True})
         ids = sq.needed_for(seq, list(ids))
