@@ -41,6 +41,13 @@ def status(url: str | None = None) -> dict[str, Any]:
             "missing_nodes": missing_nodes}
 
 
+@router.put("/video/comfy-url")
+def put_comfy_url(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Where ComfyUI listens (shared by the Video tab and video sequences)."""
+    seed.put_settings({"video": {**seed.get_setting("video", {}), "comfy_url": str(body.get("url") or "").strip()}})
+    return ok(url=render.comfy_url())
+
+
 def _view(pid: str, range_ms: tuple[int, int] | None) -> dict[str, Any]:
     p = projects.get_project(pid)
     vs = render.video_settings(p)

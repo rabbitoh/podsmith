@@ -1,0 +1,585 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, errorMessage, fileUrl } from '../../api/client'
+import { jobError } from '../../api/queries'
+import type { Job } from '../../api/types'
+import { Icon } from '../../components/icons'
+import { Badge, Button, ConfirmDialog, ErrorBox, Field, IconButton, Input, Progress, Section, Select, Spinner, Textarea } from '../../components/ui'
+import { toast, useUi } from '../../stores/ui'
+import { ComfyPanel, useComfyStatus } from '../video/ComfyPanel'
+import type { Segment, SequenceView, StitchResult } from './types'
+
+const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp'
+const AUDIO_ACCEPT = '.wav,.mp3,.flac,.m4a,.aac,.ogg,.opus'
+const LENGTHS = [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20]
+type Flush = () => Promise<void>
+
+function fmtLen(s: number): string {
+  if (s < 60) return `${Math.round(s * 10) / 10} s`
+  return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+}
+
+function fmtEta(s: number): string {
+  if (s < 90) return `${Math.max(1, Math.round(s))} s`
+  const m = Math.round(s / 60)
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`
+}
+
+export default function SequencePage({ id }: { id: string }) {
+  const qc = useQueryClient()
+  const navigate = useUi((s) => s.navigate)
+  const key = ['sequence', id]
+  const view = useQuery({
+    queryKey: key,
+    queryFn: () => api.get<SequenceView>(`/sequences/${id}`),
+    refetchInterval: (q) => (q.state.data?.jobs.length ? 1500 : false)
+  })
+  const comfy = useComfyStatus(view.data?.comfy_url)
+  const flushers = useRef(new Map<string, Flush>())
+  const [stitched, setStitched] = useState<StitchResult | null>(null)
+  const [stitching, setStitching] = useState(false)
+  const [pendingSize, setPendingSize] = useState<string | null>(null)
+  const watched = useRef<string[]>([])
+
+  const set = useCallback((v: SequenceView) => qc.setQueryData(['sequence', id], v), [qc, id])
+  const call = async (fn: () => Promise<SequenceView>, what: string): Promise<void> => {
+    try {
+      set(await fn())
+    } catch (e) {
+      toast.error(what, errorMessage(e))
+    }
+  }
+  const register = useCallback((segId: string, f: Flush | null) => {
+    if (f) flushers.current.set(segId, f)
+    else flushers.current.delete(segId)
+  }, [])
+  const flushAll = async (): Promise<void> => {
+    await Promise.all([...flushers.current.values()].map((f) => f()))
+  }
+  const generate = async (body: { segment_ids?: string[]; new_seed?: boolean }): Promise<void> => {
+    try {
+      await flushAll()
+      const r = await api.post<SequenceView & { job_id: string | null; nothing_to_do?: boolean }>(`/sequences/${id}/render`, body)
+      set(r)
+      if (r.nothing_to_do) toast.info('Everything is up to date')
+    } catch (e) {
+      toast.error('Could not start', errorMessage(e))
+    }
+  }
+
+  // when a render ends, say so if it failed before reaching a segment (e.g. ComfyUI not running)
+  const jobs = view.data?.jobs
+  useEffect(() => {
+    if (!jobs) return
+    const now = jobs.map((j) => j.id)
+    const ended = watched.current.filter((j) => !now.includes(j))
+    watched.current = now
+    for (const jid of ended) {
+      void api.get<Job>(`/jobs/${jid}`).then((j) => {
+        if (j.status === 'failed') toast.error('Generation stopped', jobError(j))
+      })
+    }
+    if (ended.length) void qc.invalidateQueries({ queryKey: ['sequences'] })
+  }, [jobs, qc])
+
+  if (view.isLoading || !view.data) {
+    return <div className="p-6">{view.isError ? <ErrorBox title="Could not load this video" message={errorMessage(view.error)} /> : <Spinner />}</div>
+  }
+  const v = view.data
+  const segs = v.segments
+  const active = v.jobs.find((j) => j.status === 'running') ?? v.jobs[0]
+  const todo = segs.filter((s) => s.status !== 'ready')
+  const generatedAll = segs.length > 0 && segs.every((s) => s.status === 'ready' || s.status === 'stale')
+  const stale = segs.filter((s) => s.status === 'stale').map((s) => s.index + 1)
+  const anyClips = segs.some((s) => s.clip_url)
+  const comfyOk = Boolean(comfy.data?.ok)
+
+  const stitch = async (): Promise<void> => {
+    setStitching(true)
+    try {
+      const r = await api.post<SequenceView & { result: StitchResult }>(`/sequences/${id}/stitch`)
+      set(r)
+      setStitched(r.result)
+      toast.success('Video stitched', `${r.result.filename} · ${fmtLen(r.result.duration_s)}`)
+    } catch (e) {
+      toast.error('Could not stitch', errorMessage(e))
+    } finally {
+      setStitching(false)
+    }
+  }
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col">
+      <header className="h-14 shrink-0 border-b border-border flex items-center gap-3 px-4">
+        <IconButton label="Back to videos" onClick={() => navigate({ name: 'videos' })}>
+          <Icon.Chevron size={16} className="rotate-180" />
+        </IconButton>
+        <Input
+          key={v.name}
+          aria-label="Video name"
+          defaultValue={v.name}
+          className="max-w-[340px] font-semibold"
+          onBlur={(e) => {
+            if (e.target.value.trim() && e.target.value !== v.name) {
+              void call(() => api.put<SequenceView>(`/sequences/${id}`, { name: e.target.value }), 'Could not rename')
+              void qc.invalidateQueries({ queryKey: ['sequences'] })
+            }
+          }}
+        />
+        <div className="flex-1" />
+        <span className="text-sm text-muted">
+          {segs.length} segment{segs.length === 1 ? '' : 's'} · {fmtLen(v.total_s)}
+        </span>
+        <Select
+          ariaLabel="Video size"
+          className="w-[230px]"
+          value={v.settings.size}
+          options={v.sizes}
+          onChange={(size) => (anyClips ? setPendingSize(size) : void call(() => api.put<SequenceView>(`/sequences/${id}`, { size }), 'Could not change size'))}
+        />
+      </header>
+
+      <div className="flex-1 overflow-auto">
+        <div className="max-w-6xl mx-auto p-6 grid grid-cols-[1fr_360px] gap-5 items-start">
+          <div className="flex flex-col gap-4">
+            <StartImage view={v} onView={set} />
+            <Section title="Style">
+              <Field label="Added to every segment's prompt" hint="Keeps the look consistent from segment to segment. Changing it puts generated segments out of date.">
+                <Textarea
+                  key={v.settings.style}
+                  rows={2}
+                  defaultValue={v.settings.style}
+                  placeholder="e.g. cinematic, 35 mm film, soft golden-hour light, shallow depth of field"
+                  onBlur={(e) => e.target.value !== v.settings.style && void call(() => api.put<SequenceView>(`/sequences/${id}`, { style: e.target.value }), 'Could not save the style')}
+                />
+              </Field>
+            </Section>
+
+            {segs.map((s) => (
+              <SegmentCard
+                key={s.id}
+                sid={id}
+                seg={s}
+                hasImage={Boolean(v.image_url)}
+                canGenerate={comfyOk}
+                register={register}
+                onView={set}
+                onGenerate={(newSeed) => generate({ segment_ids: [s.id], new_seed: newSeed })}
+              />
+            ))}
+            <Button
+              size="lg"
+              icon={<Icon.Plus size={15} />}
+              onClick={async () => {
+                await flushAll()
+                await call(() => api.post<SequenceView>(`/sequences/${id}/segments`, {}), 'Could not add a segment')
+              }}
+            >
+              Add next segment
+            </Button>
+            <div className="text-xs text-faint -mt-2 text-center">The new segment starts from the last frame of segment {segs.length || 1}.</div>
+          </div>
+
+          <div className="flex flex-col gap-4 sticky top-0">
+            <ComfyPanel
+              url={v.comfy_url}
+              onSaved={() => void view.refetch()}
+              intro={<>Each segment is generated by LTX-2.3 in your ComfyUI. Podsmith&apos;s speech models are ejected while it runs so ComfyUI gets the whole GPU.</>}
+            />
+
+            <Section title="Generate">
+              <div className="flex flex-col gap-3">
+                <dl className="grid grid-cols-2 gap-y-1 text-sm">
+                  <dt className="text-muted">Video length</dt>
+                  <dd>{fmtLen(v.total_s)}</dd>
+                  <dt className="text-muted">Up to date</dt>
+                  <dd>
+                    {segs.length - todo.length} of {segs.length}
+                  </dd>
+                  <dt className="text-muted">Still to generate</dt>
+                  <dd>{todo.length ? `about ${fmtEta(v.estimated_s)}` : '–'}</dd>
+                </dl>
+                {active ? (
+                  <div className="flex flex-col gap-2">
+                    <div className="text-sm">{active.message ?? 'Queued…'}</div>
+                    <Progress value={active.progress} />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Icon.Stop size={12} />}
+                      onClick={() => {
+                        for (const j of v.jobs) void api.post(`/jobs/${j.id}/cancel`).catch(() => undefined)
+                        setTimeout(() => void view.refetch(), 400)
+                      }}
+                    >
+                      Stop (keeps finished segments)
+                    </Button>
+                  </div>
+                ) : (
+                  <Button variant="primary" icon={<Icon.Film size={15} />} disabled={!comfyOk || todo.length === 0} onClick={() => void generate({})}>
+                    {todo.length ? `Generate ${todo.length === segs.length ? 'all' : 'the rest'} (${todo.length})` : 'All segments up to date'}
+                  </Button>
+                )}
+                <div className="text-xs text-faint">Generating one segment at a time lets you check each before writing the next. Segments run in order, each from the frame the one before ends on.</div>
+              </div>
+            </Section>
+
+            <Soundtrack view={v} onView={set} />
+
+            <Section
+              title="Stitch"
+              actions={
+                v.exports[0] && (
+                  <Button size="sm" variant="ghost" onClick={() => void window.podsmith.reveal(v.exports[0].path)}>
+                    Show in folder
+                  </Button>
+                )
+              }
+            >
+              <div className="flex flex-col gap-3">
+                {stale.length > 0 && (
+                  <div className="text-xs text-warning">
+                    Segment {stale.join(', ')} {stale.length === 1 ? 'is' : 'are'} out of date: there will be a visible jump where {stale.length === 1 ? 'it starts' : 'they start'}. Generate {stale.length === 1 ? 'it' : 'them'} again for a seamless join.
+                  </div>
+                )}
+                <Button variant={generatedAll && !active ? 'primary' : 'secondary'} icon={<Icon.Layers size={14} />} loading={stitching} disabled={!generatedAll} onClick={() => void stitch()}>
+                  Stitch into one video
+                </Button>
+                {!generatedAll && <div className="text-xs text-faint">Available once every segment has been generated.</div>}
+                {stitched && (
+                  <div className="flex flex-col gap-1.5">
+                    <video key={stitched.url} controls className="w-full rounded-md bg-black" src={fileUrl(stitched.url)} />
+                    <div className="text-xs text-faint">
+                      {stitched.filename} · {fmtLen(stitched.duration_s)} · {stitched.frames} frames
+                    </div>
+                  </div>
+                )}
+                {v.exports.length > 0 && (
+                  <div className="flex flex-col gap-1.5 max-h-[220px] overflow-auto text-xs">
+                    <div className="text-muted">Stitched videos</div>
+                    {v.exports.map((e) => (
+                      <button key={e.path} className="text-left flex flex-col hover:text-accent" onClick={() => void window.podsmith.openPath(e.path)} title="Open in your video player">
+                        <span className="truncate">{e.filename}</span>
+                        <span className="text-faint">
+                          {new Date(e.created_at).toLocaleString()} · {e.size_mb} MB
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Section>
+          </div>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={pendingSize !== null}
+        onClose={() => setPendingSize(null)}
+        title="Change the video size?"
+        confirmLabel="Change size"
+        message="Every segment will need generating again at the new size. Your current takes are kept, so switching back brings them back."
+        onConfirm={() => pendingSize && void call(() => api.put<SequenceView>(`/sequences/${id}`, { size: pendingSize }), 'Could not change size')}
+      />
+    </div>
+  )
+}
+
+function useUpload(onView: (v: SequenceView) => void, what: string) {
+  const [busy, setBusy] = useState(false)
+  const upload = async (path: string, file: File): Promise<void> => {
+    setBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      onView(await api.upload<SequenceView>(path, fd))
+    } catch (e) {
+      toast.error(`Could not use that ${what}`, errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, upload }
+}
+
+function StartImage({ view, onView }: { view: SequenceView; onView: (v: SequenceView) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const { busy, upload } = useUpload(onView, 'image')
+  const path = `/sequences/${view.id}/image`
+  const [w, h] = view.settings.size.split('x').map(Number)
+  return (
+    <Section title="Start image">
+      <div className="flex gap-4 items-start">
+        <button
+          className="relative w-56 shrink-0 rounded-md overflow-hidden border border-dashed border-border hover:border-accent flex items-center justify-center bg-surface"
+          style={{ aspectRatio: `${w} / ${h}`, maxHeight: 220 }}
+          aria-label={view.image_url ? 'Replace start image' : 'Add start image'}
+          onClick={() => input.current?.click()}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            const f = e.dataTransfer.files[0]
+            if (f) void upload(path, f)
+          }}
+        >
+          {busy ? (
+            <Spinner />
+          ) : view.image_url ? (
+            <img src={fileUrl(view.image_url)} alt="Start" className="w-full h-full object-cover" />
+          ) : (
+            <span className="text-xs text-muted flex flex-col items-center gap-1">
+              <Icon.Upload size={18} />
+              Drop or choose an image
+            </span>
+          )}
+        </button>
+        <input
+          ref={input}
+          type="file"
+          accept={IMAGE_ACCEPT}
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) void upload(path, f)
+            e.target.value = ''
+          }}
+        />
+        <div className="text-sm text-muted flex flex-col gap-2">
+          <p>The first frame of your video. Segment 1 starts here; the picture is cropped to the video&apos;s shape.</p>
+          <p className="text-xs text-faint">Without one, segment 1 is made from its prompt alone. Replacing the image puts every segment out of date, because they all follow on from it.</p>
+          {view.image_url && (
+            <button className="text-accent text-xs self-start" onClick={() => void api.del<SequenceView>(path).then(onView, (e: unknown) => toast.error('Could not remove', errorMessage(e)))}>
+              Remove image
+            </button>
+          )}
+        </div>
+      </div>
+    </Section>
+  )
+}
+
+function Soundtrack({ view, onView }: { view: SequenceView; onView: (v: SequenceView) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const { busy, upload } = useUpload(onView, 'audio file')
+  const path = `/sequences/${view.id}/soundtrack`
+  return (
+    <Section title="Soundtrack">
+      <div className="flex flex-col gap-2">
+        <input
+          ref={input}
+          type="file"
+          accept={AUDIO_ACCEPT}
+          className="hidden"
+          aria-label="Soundtrack file"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) void upload(path, f)
+            e.target.value = ''
+          }}
+        />
+        {view.soundtrack ? (
+          <>
+            <div className="flex items-center gap-2 text-sm">
+              <Icon.Music size={14} />
+              <span className="flex-1 truncate">{view.soundtrack.name}</span>
+              <IconButton label="Remove soundtrack" onClick={() => void api.del<SequenceView>(path).then(onView, (e: unknown) => toast.error('Could not remove', errorMessage(e)))}>
+                <Icon.Trash size={13} />
+              </IconButton>
+            </div>
+            <audio controls className="w-full h-8" src={fileUrl(view.soundtrack.url)} />
+          </>
+        ) : (
+          <Button size="sm" icon={<Icon.Upload size={12} />} loading={busy} onClick={() => input.current?.click()}>
+            Add audio
+          </Button>
+        )}
+        <div className="text-xs text-faint">Optional. Laid under the stitched video and cut or padded with silence to fit. Without it the video is silent. A Podsmith episode export works well here.</div>
+      </div>
+    </Section>
+  )
+}
+
+const STATE_BADGE: Record<Segment['state'], { label: string; tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'; title?: string }> = {
+  ready: { label: 'Ready', tone: 'success' },
+  stale: { label: 'Out of date', tone: 'warning', title: 'The prompt, length, seed, size or the frame it starts from has changed since this take was made.' },
+  empty: { label: 'Not generated', tone: 'neutral' },
+  waiting: { label: 'Not generated', tone: 'neutral', title: 'Needs the segment before it first (it is generated too).' },
+  queued: { label: 'Queued', tone: 'info' },
+  rendering: { label: 'Generating…', tone: 'accent' }
+}
+
+function SegmentCard({
+  sid,
+  seg,
+  hasImage,
+  canGenerate,
+  register,
+  onView,
+  onGenerate
+}: {
+  sid: string
+  seg: Segment
+  hasImage: boolean
+  canGenerate: boolean
+  register: (id: string, f: Flush | null) => void
+  onView: (v: SequenceView) => void
+  onGenerate: (newSeed: boolean) => Promise<void>
+}) {
+  const [draft, setDraft] = useState(seg.prompt)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const saved = useRef(seg.prompt)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  useEffect(() => {
+    // take the server's prompt when it changes from elsewhere (not our own save echoing back)
+    if (seg.prompt !== saved.current) {
+      saved.current = seg.prompt
+      setDraft(seg.prompt)
+    }
+  }, [seg.prompt])
+  const base = `/sequences/${sid}/segments/${seg.id}`
+  const flush = useCallback(async () => {
+    const d = draftRef.current
+    if (d === saved.current) return
+    saved.current = d
+    onView(await api.put<SequenceView>(base, { prompt: d }))
+  }, [base, onView])
+  useEffect(() => {
+    register(seg.id, flush)
+    return () => {
+      register(seg.id, null)
+      void flush().catch(() => undefined)
+    }
+  }, [seg.id, flush, register])
+
+  const busy = seg.state === 'queued' || seg.state === 'rendering'
+  const badge = STATE_BADGE[seg.state]
+  const takeIdx = seg.takes.findIndex((t) => t.id === seg.take_id)
+  const lengths = LENGTHS.includes(seg.duration_s) ? LENGTHS : [...LENGTHS, seg.duration_s].sort((a, b) => a - b)
+  const save = (patch: Record<string, unknown>, what: string): void => {
+    void api.put<SequenceView>(base, patch).then(onView, (e: unknown) => toast.error(what, errorMessage(e)))
+  }
+  const pick = (i: number): void => {
+    const t = seg.takes[i]
+    if (t) void api.post<SequenceView>(`${base}/takes/${t.id}/select`).then(onView, (e: unknown) => toast.error('Could not switch take', errorMessage(e)))
+  }
+  const remove = (): void => {
+    register(seg.id, null) // don't save a draft for a segment that's going away
+    saved.current = draftRef.current
+    void api.del<SequenceView>(base).then(onView, (e: unknown) => toast.error('Could not delete', errorMessage(e)))
+  }
+  const run = async (newSeed: boolean): Promise<void> => {
+    setStarting(true)
+    try {
+      await onGenerate(newSeed)
+    } finally {
+      setStarting(false)
+    }
+  }
+  const from = seg.index === 0 ? (hasImage ? 'your start image' : 'its prompt alone (no start image)') : `the last frame of segment ${seg.index}`
+
+  return (
+    <section className="rounded-lg border border-border bg-surface" aria-label={`Segment ${seg.index + 1}`}>
+      <div className="flex items-center gap-2 px-3 h-11 border-b border-border">
+        <span className="font-semibold text-sm">Segment {seg.index + 1}</span>
+        <Badge tone={badge.tone} title={badge.title}>
+          {seg.state === 'rendering' && <Spinner size={10} />} {badge.label}
+        </Badge>
+        <div className="flex-1" />
+        <Select
+          ariaLabel={`Length of segment ${seg.index + 1}`}
+          className="h-7 text-xs w-[92px]"
+          value={String(seg.duration_s)}
+          onChange={(x) => save({ duration_s: Number(x) }, 'Could not change the length')}
+          options={lengths.map((n) => ({ value: String(n), label: `${n} s` }))}
+        />
+        <IconButton label={`Delete segment ${seg.index + 1}`} disabled={seg.state === 'rendering'} onClick={() => (seg.takes.length ? setConfirmDelete(true) : remove())}>
+          <Icon.Trash size={13} />
+        </IconButton>
+      </div>
+      <div className="p-3 grid grid-cols-[176px_1fr] gap-3">
+        <div className="flex flex-col gap-1">
+          <div className="aspect-video rounded-md overflow-hidden bg-surface-2 border border-border flex items-center justify-center text-faint">
+            {seg.start_url ? <img src={fileUrl(seg.start_url)} alt={`Segment ${seg.index + 1} first frame`} className="w-full h-full object-cover" /> : <span className="text-[11px] text-center px-2">{seg.index === 0 ? 'Text only' : `After segment ${seg.index}`}</span>}
+          </div>
+          <div className="text-[11px] text-faint">Starts from {from}</div>
+        </div>
+        <div className="flex flex-col gap-2 min-w-0">
+          <Textarea
+            rows={4}
+            aria-label={`Prompt for segment ${seg.index + 1}`}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => void flush().catch((e: unknown) => toast.error('Could not save the prompt', errorMessage(e)))}
+            placeholder={
+              seg.index === 0
+                ? 'What happens in these seconds? e.g. Waves crash against the rocks below the lighthouse as the camera slowly pushes in; spray drifts across the frame.'
+                : 'What happens next? e.g. The camera rises past the lighthouse lamp as it flickers on, revealing the stormy sea behind.'
+            }
+            className="text-sm"
+          />
+          <div className="text-[11px] text-faint">Describe the motion and camera, not just the scene; the picture already sets the scene.</div>
+        </div>
+      </div>
+      {seg.clip_url && (
+        <div className="px-3">
+          <video key={seg.clip_url} controls preload="metadata" className="w-full max-h-[360px] rounded-md bg-black" src={fileUrl(seg.clip_url)} poster={fileUrl(seg.start_url ?? undefined)} />
+        </div>
+      )}
+      {seg.error && seg.state !== 'rendering' && seg.state !== 'queued' && <div className="px-3 pt-2 text-xs text-danger">{seg.error}</div>}
+      <div className="flex items-center gap-2 p-3">
+        {busy ? (
+          <span className="text-xs text-muted flex items-center gap-1.5">
+            {seg.state === 'rendering' ? (
+              <>
+                <Spinner size={12} /> Generating {fmtLen(seg.seconds)} of video…
+              </>
+            ) : (
+              'Waiting its turn…'
+            )}
+          </span>
+        ) : seg.status === 'ready' ? (
+          <Button size="sm" icon={<Icon.Refresh size={12} />} loading={starting} disabled={!canGenerate} onClick={() => void run(true)} title="Generate again with a new seed. The current take is kept.">
+            New take
+          </Button>
+        ) : (
+          <>
+            <Button size="sm" variant="primary" icon={<Icon.Film size={12} />} loading={starting} disabled={!canGenerate || !draft.trim()} onClick={() => void run(false)}>
+              {seg.status === 'stale' ? 'Update' : 'Generate'}
+            </Button>
+            {seg.status === 'stale' && (
+              <Button size="sm" variant="ghost" disabled={!canGenerate || !draft.trim()} onClick={() => void run(true)}>
+                Update with a new seed
+              </Button>
+            )}
+          </>
+        )}
+        <div className="flex-1" />
+        {seg.takes.length > 1 && (
+          <div className="flex items-center gap-1 text-xs text-muted">
+            <IconButton label="Previous take" disabled={takeIdx <= 0 || busy} onClick={() => pick(takeIdx - 1)}>
+              <Icon.Chevron size={13} className="rotate-180" />
+            </IconButton>
+            <span title={seg.takes[takeIdx] ? `Seed ${seg.takes[takeIdx].seed}, made ${new Date(seg.takes[takeIdx].created_at).toLocaleString()}` : undefined}>
+              Take {takeIdx + 1} of {seg.takes.length}
+            </span>
+            <IconButton label="Next take" disabled={takeIdx >= seg.takes.length - 1 || busy} onClick={() => pick(takeIdx + 1)}>
+              <Icon.Chevron size={13} />
+            </IconButton>
+          </div>
+        )}
+        <span className="text-[11px] text-faint mono" title="The random seed for this segment. A new take picks a new one.">
+          seed {seg.seed}
+        </span>
+      </div>
+      <ConfirmDialog
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        title={`Delete segment ${seg.index + 1}?`}
+        message={<>Its {seg.takes.length === 1 ? 'generated clip' : `${seg.takes.length} takes`} will be deleted. The segment after it will start from the one before instead, so it will need generating again.</>}
+        onConfirm={remove}
+      />
+    </section>
+  )
+}

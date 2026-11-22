@@ -1,0 +1,88 @@
+export interface SequenceSummary {
+  id: string
+  name: string
+  updated_at: string
+  created_at: string
+  segments: number
+  generated: number
+  size: string
+  image_url: string | null
+}
+
+export type SegmentStatus = 'ready' | 'stale' | 'empty' | 'waiting'
+export type SegmentState = SegmentStatus | 'queued' | 'rendering'
+
+export interface SegmentTake {
+  id: string
+  seed: number
+  created_at: string
+  prompt: string
+  current: boolean
+}
+
+export interface Segment {
+  id: string
+  index: number
+  prompt: string
+  duration_s: number
+  seconds: number
+  seed: number
+  status: SegmentStatus
+  state: SegmentState
+  error: string | null
+  start_url: string | null
+  clip_url: string | null
+  last_url: string | null
+  take_id: string | null
+  takes: SegmentTake[]
+}
+
+export interface SequenceJob {
+  id: string
+  status: string
+  progress: number
+  message: string | null
+  segment_ids: string[]
+}
+
+export interface SequenceExport {
+  filename: string
+  path: string
+  url: string
+  size_mb: number
+  created_at: string
+}
+
+export interface SequenceView {
+  id: string
+  name: string
+  settings: { size: string; style: string }
+  updated_at: string
+  sizes: { value: string; label: string }[]
+  image_url: string | null
+  soundtrack: { name: string; url: string } | null
+  segments: Segment[]
+  total_s: number
+  estimated_s: number
+  jobs: SequenceJob[]
+  exports: SequenceExport[]
+  comfy_url: string
+}
+
+export interface StitchResult {
+  path: string
+  url: string
+  filename: string
+  frames: number
+  duration_s: number
+  stale: number[]
+}
+
+// mirrors podsmith.video.render.SIZES (the editor uses the server's list; this is for the New video dialog)
+export const SIZE_OPTIONS = [
+  { value: '1280x704', label: 'Landscape HD (1280×704)' },
+  { value: '960x512', label: 'Landscape, faster (960×512)' },
+  { value: '704x1280', label: 'Vertical HD (704×1280)' },
+  { value: '512x960', label: 'Vertical, faster (512×960)' },
+  { value: '768x768', label: 'Square (768×768)' }
+]

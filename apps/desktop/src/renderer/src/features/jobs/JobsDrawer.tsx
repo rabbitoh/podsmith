@@ -22,7 +22,9 @@ const LABELS: Record<string, string> = {
   ai_script: 'AI script',
   ingest_source: 'Read source',
   backchannel_bank: 'Backchannel bank',
-  peaks: 'Waveform peaks'
+  peaks: 'Waveform peaks',
+  video_render: 'Episode video',
+  sequence_render: 'Video segments'
 }
 
 export function jobLabel(j: Job): string {

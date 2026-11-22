@@ -32,6 +32,7 @@ LANES: dict[str, str] = {
     "ai_script": "io",
     "ingest_source": "io",
     "video_render": "io",  # waits on ComfyUI; holds the GPU via GpuManager.exclusive() for the whole render
+    "sequence_render": "io",  # same, for video-sequence segments
 }
 
 

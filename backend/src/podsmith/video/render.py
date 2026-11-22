@@ -127,6 +127,12 @@ def slice_audio(master: Path, dst: Path, start_s: float, dur_s: float) -> Path:
     return dst
 
 
+def silent_audio(dst: Path, dur_s: float) -> Path:
+    """Silence for LTX's audio input: the picture then moves freely instead of lip-syncing to anything."""
+    ffmpeg.run(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur_s:.4f}", str(dst)])
+    return dst
+
+
 def file_hash(path: Path) -> str:
     h = hashlib.sha1()
     with open(path, "rb") as f:
@@ -146,7 +152,9 @@ def concat(clips: list[Path], master: Path | None, out: Path, work: Path, frames
     """Join the clips without re-encoding and lay the mix underneath, padded/trimmed to exactly the picture's length
     (``-shortest`` cuts whole frames off the end when the mix is a fraction of a frame shorter)."""
     lst = work / "concat.txt"
-    lst.write_text("".join(f"file '{c.name}'\n" for c in clips), encoding="utf-8")
+    # absolute forward-slash paths (the concat demuxer treats backslashes as escapes); quotes escaped the shell way
+    entries = (str(c.resolve().as_posix()).replace("'", "'\\''") for c in clips)
+    lst.write_text("".join(f"file '{e}'\n" for e in entries), encoding="utf-8")
     tmp = out.with_name(f".tmp-{out.name}")
     length = f"{frames / FPS:.6f}"
     if master is None:  # picture only
@@ -196,7 +204,6 @@ def generate_chunks(c: ComfyClient, chunks: list[planner.Chunk], work: Path, key
     done_before, rendered_s = 0, 0.0
     timings: list[float] = []
     total = len(chunks)
-    blank = work / ".blank.png"
     for ch in chunks:
         rc.check()
         mp4, hand = work / f"chunk_{ch.index:05d}.mp4", work / f"chunk_{ch.index:05d}.png"
@@ -210,36 +217,49 @@ def generate_chunks(c: ComfyClient, chunks: list[planner.Chunk], work: Path, key
             eta = f" · about {_fmt_eta(rate * sum((x.frames - 1) / FPS for x in chunks[ch.index:]))} left"
         rc.progress(progress_span * ch.index / total, f"Video chunk {ch.index + 1} of {total}{run.label(ch)}{eta}")
         t0 = time.time()
-        src = run.source(ch, last_of)
-        text_only = src is None
-        if src is None:  # text-to-video: the graph still loads an image, which the bypass ignores
-            ffmpeg.run(["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}", "-frames:v", "1", str(blank)])
-            src = blank
-        start_png = prepare_image(src, work / ".start.png", width, height)
-        audio = run.audio(ch, work / ".audio.wav")
-        spec = ltx.ChunkSpec(
-            image=c.upload(start_png, "podsmith_video_start.png"), audio=c.upload(audio, "podsmith_video_audio.wav"),
-            prompt=run.prompt(ch), width=width, height=height, frames=ch.frames, keep=ch.keep, fps=FPS,
-            seed=int(hashlib.sha1(f"{key}:{ch.index}".encode()).hexdigest()[:8], 16),
-            prefix=f"podsmith/{key}/c{ch.index:05d}", text_only=text_only)
-        hist = c.wait(c.queue(ltx.build(spec)), check=rc.check)
-        vids, lasts = outputs_of(hist, "save", "gifs"), outputs_of(hist, "savelast", "images")
-        if not vids or not lasts:
-            raise PodsmithError("COMFY_FAILED", "ComfyUI finished but returned no video for this chunk", 502)
-        got = (vids[0].get("metadata") or {}).get("frame_count")
-        if got is not None and int(got) != ch.keep:
-            raise PodsmithError("COMFY_FAILED", f"Chunk {ch.index + 1} has {got} frames, expected {ch.keep}", 502)
-        c.download(lasts[0], hand.with_name(hand.name + ".tmp")).replace(hand)
-        c.download(vids[0], mp4.with_name(mp4.name + ".tmp")).replace(mp4)
+        run_one(c, run.source(ch, last_of), run.audio(ch, work / ".audio.wav"), run.prompt(ch), (width, height),
+                ch.frames, ch.keep, int(hashlib.sha1(f"{key}:{ch.index}".encode()).hexdigest()[:8], 16),
+                f"podsmith/{key}/c{ch.index:05d}", mp4, hand, work, rc.check, label=f"Chunk {ch.index + 1}")
         last_of[ch.speaker_id] = ch.index
         timings.append(time.time() - t0)
         rendered_s += (ch.frames - 1) / FPS
-    for tmp in (work / ".start.png", work / ".audio.wav", blank):
+    for tmp in (work / ".start.png", work / ".audio.wav", work / ".blank.png"):
         tmp.unlink(missing_ok=True)
-    if timings and rendered_s > 0:  # remember the measured speed for the next estimate
+    remember_speed(timings, rendered_s)
+    return {"chunks": total, "rendered": len(timings), "reused": done_before}
+
+
+def remember_speed(timings: list[float], rendered_s: float) -> None:
+    """Store the measured seconds of compute per second of video for the next estimate."""
+    if timings and rendered_s > 0:
         vset = settings.get_setting("video", {})
         settings.put_settings({"video": {**vset, "sec_per_s": round(sum(timings) / rendered_s, 2)}})
-    return {"chunks": total, "rendered": len(timings), "reused": done_before}
+
+
+def run_one(c: ComfyClient, src: Path | None, audio: Path, prompt: str, size: tuple[int, int], frames: int, keep: int,
+            seed: int, prefix: str, mp4: Path, hand: Path, work: Path, check: Callable[[], None],
+            label: str = "Chunk") -> None:
+    """Generate one LTX clip in ComfyUI from a start image (None = text only) and save the first ``keep`` frames to
+    ``mp4`` and frame ``keep`` (the hand-off that seeds whatever comes next) to ``hand``."""
+    width, height = size
+    text_only = src is None
+    if src is None:  # text-to-video: the graph still loads an image, which the bypass ignores
+        src = work / ".blank.png"
+        ffmpeg.run(["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}", "-frames:v", "1", str(src)])
+    start_png = prepare_image(src, work / ".start.png", width, height)
+    spec = ltx.ChunkSpec(
+        image=c.upload(start_png, "podsmith_video_start.png"), audio=c.upload(audio, "podsmith_video_audio.wav"),
+        prompt=prompt, width=width, height=height, frames=frames, keep=keep, fps=FPS, seed=seed, prefix=prefix,
+        text_only=text_only)
+    hist = c.wait(c.queue(ltx.build(spec)), check=check)
+    vids, lasts = outputs_of(hist, "save", "gifs"), outputs_of(hist, "savelast", "images")
+    if not vids or not lasts:
+        raise PodsmithError("COMFY_FAILED", f"ComfyUI finished but returned no video for {label.lower()}", 502)
+    got = (vids[0].get("metadata") or {}).get("frame_count")
+    if got is not None and int(got) != keep:
+        raise PodsmithError("COMFY_FAILED", f"{label} has {got} frames, expected {keep}", 502)
+    c.download(lasts[0], hand.with_name(hand.name + ".tmp")).replace(hand)
+    c.download(vids[0], mp4.with_name(mp4.name + ".tmp")).replace(mp4)
 
 
 def render(pid: str, master: Path, out: Path, vs: dict[str, Any], rc: RenderContext,
@@ -343,8 +363,7 @@ def render_background(pid: str, master: Path, out: Path, vs: dict[str, Any], rc:
     work = _fresh_work(rc, pid, "work-bg", key)
 
     def silence(ch: planner.Chunk, dst: Path) -> Path:
-        ffmpeg.run(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{(ch.frames - 1) / FPS:.4f}", str(dst)])
-        return dst
+        return silent_audio(dst, (ch.frames - 1) / FPS)
 
     def source(ch: planner.Chunk, _last: dict[str, int]) -> Path | None:
         return work / f"chunk_{ch.index - 1:05d}.png" if ch.index else image

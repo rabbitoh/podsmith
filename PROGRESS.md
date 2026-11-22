@@ -1,6 +1,6 @@
 # Podsmith progress
 
-## Current phase: release 1 complete (all 12 phases), plus user-requested additions: prompt-first voice design, Maya1 character design engine, per-voice character effects, LM Studio and Unsloth Studio AI writers, ComfyUI talking-head video, GPU eject
+## Current phase: release 1 complete (all 12 phases), plus user-requested additions: prompt-first voice design, Maya1 character design engine, per-voice character effects, LM Studio and Unsloth Studio AI writers, ComfyUI talking-head video, GPU eject, videos from an image (segment chains)
 
 ## Completed phases
 - Phase 0 — Scaffold, toolchain, app shell (2026-11-21)
@@ -50,6 +50,7 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 - [x] Delivery cues: any bracket that isn't a non-verbal tag (`[slower, deliberate]`, `[very excited]`, `[pause]`) sets pace / emotion+intensity / free-text direction / silence for the rest of the line (`script/cues.py`); lines render per segment with silence for pauses; cues are stripped from engine text, QA, captions and estimates; cue lines skip batching; editor `[` menu offers cues (`test_cues.py` 7/7)
 - [x] Render menu: project setting `render_engine` (line override > project engine > speaker > voice default; beats smart routing); choosing one marks lines whose take came from another engine stale and renders them. Qwen3's duplicate "rendered neutral" warnings (Podsmith + worker) merged into one that points at the menu (`test_render_engine.py` 3/3, e2e `render-engine.spec`). Found in the user's data: 7 of 22 Qwen3 lines had emotions set
 - [x] GPU eject: `GpuManager.eject()` stops all engine workers (models and CUDA contexts), refuses while a job holds the GPU; status-bar Eject, Settings → Engines → GPU memory, auto-eject after N idle minutes (default 10); video renders and local AI writers eject first
+- [x] Videos from an image (new **Videos** page, `video/sequence.py`, `api/sequences.py`, migration `004_sequences`): a start image (optional) and a chain of prompted segments; each generates keep+1 frames (8k+1) and hands its last frame to the next, so joins neither repeat nor skip a frame; per-segment input hash (prompt + style, length, seed, size, start-frame hash) marks later segments out of date when an earlier one changes; every take kept and selectable, a matching take is reused instead of regenerated; requesting segment N also generates earlier segments without a clip; stream-copy stitch with an optional soundtrack padded/trimmed to the picture; `sequence_render` job (io lane, holds the GPU, ejects speech engines). Refactor: `render.run_one` is now the single ComfyUI chunk runner for talking heads, background and sequences; `concat` takes clips from any folder. ComfyUI panel shared with the Video tab (`ComfyPanel.tsx`, new `PUT /video/comfy-url`). `test_sequences.py` 4/4 with the fake ComfyUI; e2e `sequence.spec`. **Not yet run against a real ComfyUI** (it wasn't running; a game was open)
 
 ## Task log (Phase 12, complete)
 - [x] Audiogram MP4 export with aspect presets and a time range; Social clip preset
@@ -111,6 +112,7 @@ Legend: ✔ verified (automated test or measured run) · ◐ implemented, partly
 
 - 2026-11-22 — **Video renders drive ComfyUI over its HTTP API instead of a looping ComfyUI workflow.** Chunking, shot cuts, last-frame hand-off, resume and the final mux need state across hundreds of runs, which a single graph can't hold; Podsmith already knows who speaks when. The graph uses VHS Video Combine (not SaveVideo, whose dynamic-combo inputs are awkward in API format) and temp outputs. No Gemma prompt enhancer (it would rewrite the prompt per chunk).
 - 2026-11-22 — **Final video audio is padded/trimmed to the picture length instead of `-shortest`.** `-shortest` cut whole frames when the mix was a fraction of a frame shorter (caught by `test_video`).
+- 2026-11-22 — **Video sequences are separate from podcast projects** (own tables, `<data>/sequences/<id>/`, top-level **Videos** page) because the user wants image-led videos with no episode. Segments are rows (not one JSON blob) so a running render updating a take can't overwrite prompt edits made meanwhile. Takes stay on disk until their segment or sequence is deleted; deleting a sequence is a hard delete (confirm dialog), unlike projects' soft delete. The picture is generated with silent audio conditioning (as Background video); a soundtrack is laid on at stitch time instead of per segment, so changing it never regenerates anything.
 
 ## Pinned versions actually installed
 | Package | Version |
@@ -171,6 +173,7 @@ GPU test suites (`pytest -m gpu`): Qwen3 1/1, VoxCPM2 1/1, Chatterbox 1/1 (after
   - Install path: the adapter's one-time quantize-and-save ran in 73 s, left no partial folder, and is a no-op on the second call.
   - `npm run lint` clean · vitest 7/7 · backend pytest 84 passed, 1 deselected (live; 10 new scene tests) · moss_ttsd pytest 5/5 · Playwright e2e 2/2 (now includes "Render as scene" with the mock dialogue engine).
 
+- Videos from an image (2026-11-22): backend pytest 131 passed, 1 deselected (live) incl. `test_sequences.py` 4/4 and `test_video.py` 10/10 after the `run_one` refactor · `npm run lint` clean · vitest 15/15 · e2e `sequence.spec` + `video.spec` pass; full e2e run twice: 10/11 and 9/11, a different unrelated spec failing each time (ai-cast, then import + mvp), each passing alone (ai-cast 2/2 with `--repeat-each=2`) — flaky under full-suite load, not caused by this change. No real-GPU run yet.
 - Phase 12 (2026-11-21), release build:
   - **Installer:** `npm run dist` → `Podsmith-Setup-0.1.0.exe` (138 MB: sources, lockfiles, uv.exe, licence report; no environments or weights). Installed per-user with `/S`.
   - **First-run wizard, run 1** (old draft build; `D:\Podsmith`, models already present): backend env in 37 s, all 5 engines installed and Ready, 4 starter voices, 19.5 min. Found: the wizard skipped the Tools self-test, and MOSS "passed" without testing.
@@ -205,3 +208,5 @@ GPU test suites (`pytest -m gpu`): Qwen3 1/1, VoxCPM2 1/1, Chatterbox 1/1 (after
 - The user's installed copy (Podsmith 0.1.0, `D:\Podsmith`) has the release build except `e9729bb` (MOSS footprint), which ships in the next build.
 - The stress script's cue asset `theme` is not in the asset library, so the music-cue path is exercised only up to the warning; the music bed path is covered by `tests/test_mix.py`.
 - `qa/stress-mock-300.json` is from before the mixer rewrite (peak RSS reads 0 because of an older measuring bug); left untracked.
+- Videos from an image: not yet run on real LTX-2.3. To check: a 2–3 segment chain at 1280×704, then frame-step across each join in the stitched MP4 (should be continuous like the talking-head test, frames 142–145) and watch for colour/detail drift over longer chains. No per-step progress inside a segment (ComfyUI is polled for completion only); the first segment's estimate uses the stored `sec_per_s`. Ideas not built: continue from a frame other than the last, a hard cut to a new image mid-sequence, reordering segments, AI-written segment prompts.
+- Full e2e runs are flaky under load (2026-11-22: ai-cast, import, mvp each failed once and passed alone).

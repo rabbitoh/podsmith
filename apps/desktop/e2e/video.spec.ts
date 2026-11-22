@@ -26,7 +26,7 @@ test('video tab and ejecting idle speech engines', async () => {
 
   await page.getByRole('button', { name: 'Projects' }).click()
   await page.getByText('Video Test').click()
-  await page.getByRole('button', { name: 'Video' }).click()
+  await page.getByRole('button', { name: 'Video', exact: true }).click()
   await expect(page.getByText('ComfyUI not reachable')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('button', { name: 'Add portrait for MIA' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add portrait for JACK' })).toBeVisible()

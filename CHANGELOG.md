@@ -45,6 +45,9 @@ First release.
   direction from that point in the line, offered in the editor's `[` menu.
 - Background video: an audiogram over LTX-2.3 footage made from a prompt (optionally from a start image), looped with
   a crossfade or generated for the whole episode, with subtitles, speaker names, waveform and title each toggleable.
+- Videos from an image (new **Videos** page): a start image and a chain of prompted LTX-2.3 segments, each
+  starting from the previous segment's hand-off frame; generate one at a time or all at once, keep every take,
+  out-of-date tracking when an earlier segment changes, and a stream-copy stitch with an optional soundtrack.
 - Eject speech models from the status bar or Settings to free GPU memory, and automatically after an idle timeout.
 
 ### Performance and robustness

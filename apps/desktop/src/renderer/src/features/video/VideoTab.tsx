@@ -4,9 +4,10 @@ import { api, errorMessage, fileUrl } from '../../api/client'
 import { useTimeline } from '../../api/hooks'
 import { jobError, useActiveJobs, useJob } from '../../api/queries'
 import { Icon } from '../../components/icons'
-import { Badge, Button, ErrorBox, Field, IconButton, Input, Progress, Section, Select, Spinner, Textarea } from '../../components/ui'
+import { Button, ErrorBox, Field, IconButton, Input, Progress, Section, Select, Spinner, Textarea } from '../../components/ui'
 import { toast } from '../../stores/ui'
 import { flushScript } from '../project/useScript'
+import { ComfyPanel, useComfyStatus } from './ComfyPanel'
 import { formatTime, rangeFrom } from '../export/range'
 
 interface VideoSpeaker {
@@ -35,16 +36,6 @@ interface VideoView {
   plan: { shots: number; chunks: number; video_s: number; duration_ms: number; estimated_s: number; missing_portraits: string[]; footage_s?: number }
   comfy_url: string
 }
-interface ComfyStatus {
-  ok: boolean
-  url: string
-  error?: string
-  version?: string
-  gpu?: string
-  vram_free_mb?: number
-  missing_models?: string[]
-  missing_nodes?: string[]
-}
 interface Output {
   kind: string
   label: string
@@ -70,13 +61,7 @@ export default function VideoTab({ pid }: { pid: string }) {
     queryKey: ['video', pid, rangeMs?.[0], rangeMs?.[1]],
     queryFn: () => api.get<VideoView>(`/projects/${pid}/video${rangeMs ? `?start_ms=${rangeMs[0]}&end_ms=${rangeMs[1]}` : ''}`)
   })
-  const [comfyUrl, setComfyUrl] = useState('')
-  const status = useQuery({
-    queryKey: ['video', 'status', view.data?.comfy_url],
-    queryFn: () => api.get<ComfyStatus>('/video/status'),
-    enabled: Boolean(view.data),
-    refetchInterval: (q) => (q.state.data?.ok ? false : 10000)
-  })
+  const status = useComfyStatus(view.data?.comfy_url)
   const active = useActiveJobs()
   const [jobId, setJobId] = useState<string | null>(null)
   const job = useJob(jobId)
@@ -85,9 +70,6 @@ export default function VideoTab({ pid }: { pid: string }) {
     queryFn: () => api.get<{ id: string; created_at: string; outputs: Output[] }[]>(`/projects/${pid}/exports`)
   })
 
-  useEffect(() => {
-    if (view.data && !comfyUrl) setComfyUrl(view.data.comfy_url)
-  }, [view.data, comfyUrl])
   useEffect(() => {
     // pick up a render that's already going (e.g. after switching tabs or restarting the app)
     const running = active.data?.find((j) => j.type === 'video_render' && j.project_id === pid)
@@ -129,47 +111,16 @@ export default function VideoTab({ pid }: { pid: string }) {
     <div className="flex-1 overflow-auto">
       <div className="max-w-6xl mx-auto p-6 grid grid-cols-[1fr_380px] gap-5">
         <div className="flex flex-col gap-4">
-          <Section title="ComfyUI">
-            <div className="flex flex-col gap-3">
-              <p className="text-sm text-muted">
+          <ComfyPanel
+            url={v.comfy_url}
+            onSaved={() => void qc.invalidateQueries({ queryKey: ['video', pid] })}
+            intro={
+              <>
                 Podsmith sends your episode to ComfyUI in short chunks and LTX-2.3 animates each speaker&apos;s portrait to lip-sync their lines.
                 The camera cuts to whoever is talking, and each chunk carries on from the last frame of the one before.
-              </p>
-              <div className="flex gap-2 items-end">
-                <Field label="Address" className="flex-1">
-                  <Input value={comfyUrl} onChange={(e) => setComfyUrl(e.target.value)} placeholder="http://127.0.0.1:8188" />
-                </Field>
-                <Button
-                  onClick={() => {
-                    save.mutate({ comfy_url: comfyUrl })
-                    void status.refetch()
-                  }}
-                  loading={status.isFetching}
-                >
-                  Check
-                </Button>
-              </div>
-              {st && !st.ok && st.error && <ErrorBox title="ComfyUI not reachable" message={`${st.error} Comfy Desktop listens on 8000 or 8188 — check Settings → Server in ComfyUI.`} onRetry={() => void status.refetch()} />}
-              {st?.ok === false && !st.error && (
-                <div className="text-sm text-warning flex flex-col gap-1">
-                  <div>ComfyUI is running but is missing what this needs. Open the “LTX-2.3: Image Audio to Video” template in ComfyUI to download the models.</div>
-                  {[...(st.missing_models ?? []), ...(st.missing_nodes ?? [])].map((m) => (
-                    <div key={m} className="mono text-xs">
-                      • {m}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {st?.ok && (
-                <div className="flex gap-2 flex-wrap">
-                  <Badge tone="success">Connected</Badge>
-                  {st.version && <Badge>ComfyUI {st.version}</Badge>}
-                  {st.gpu && <Badge>{st.gpu.replace(/^cuda:\d+\s*/, '').split(' : ')[0]}</Badge>}
-                  <Badge>LTX-2.3 models ready</Badge>
-                </div>
-              )}
-            </div>
-          </Section>
+              </>
+            }
+          />
 
           <Section title="Style">
             <div className="grid grid-cols-2 gap-3">

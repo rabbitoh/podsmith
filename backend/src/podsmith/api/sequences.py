@@ -1,0 +1,232 @@
+"""Video sequence routes: image-to-video built one prompted segment at a time, then stitched (see video.sequence)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Body, File, UploadFile
+
+from ..audio import ffmpeg
+from ..errors import PodsmithError
+from ..jobs import queue
+from ..video import render
+from ..video import sequence as sq
+from .deps import ok, services
+from .video import IMAGE_EXT
+
+router = APIRouter()
+AUDIO_EXT = {".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
+JOB = "sequence_render"
+
+
+def _active_jobs(sid: str) -> list[dict[str, Any]]:
+    return [j for j in queue.list_jobs(status="queued,running") if j["type"] == JOB and j.get("ref_id") == sid]
+
+
+def view(sid: str) -> dict[str, Any]:
+    seq = sq.get(sid)
+    links = sq.chain(seq)
+    jobs = _active_jobs(sid)
+    queued = {s for j in jobs for s in (j.get("payload") or {}).get("segment_ids", [])}
+    now = sq.rendering_now(sid)
+    segs = []
+    for ln in links:
+        s = ln.seg
+        # a ready segment in a job's list was already done by it (or will be skipped): a new take changes the seed
+        # before it's queued, so anything still to be generated is never "ready"
+        state = ("rendering" if s["id"] == now else "queued" if s["id"] in queued and ln.status != "ready"
+                 else ln.status)
+        takes = s.get("takes") or []
+        segs.append({
+            "id": s["id"], "index": ln.index, "prompt": s.get("prompt") or "", "duration_s": s["duration_s"],
+            "seed": s["seed"], "seconds": round(sq.keep_frames(s["duration_s"]) / sq.FPS, 3), "status": ln.status,
+            "state": state, "error": s.get("error"), "start_url": sq.stamped_url(ln.start),
+            "clip_url": sq.stamped_url(s.get("clip_path")), "last_url": sq.stamped_url(s.get("last_path")),
+            "take_id": s.get("take_id"),
+            "takes": [{"id": t["id"], "seed": t["seed"], "created_at": t["created_at"], "prompt": t.get("prompt", ""),
+                       "current": ln.hash is not None and t["made_hash"] == ln.hash} for t in takes]})
+    todo_s = sum(x["seconds"] for x in segs if x["status"] != "ready")
+    sound = seq.get("soundtrack_path")
+    return {
+        "id": seq["id"], "name": seq["name"], "settings": seq["settings"], "updated_at": seq["updated_at"],
+        "sizes": [{"value": k, "label": v[2]} for k, v in render.SIZES.items()],
+        "image_url": sq.stamped_url(seq.get("image_path")),
+        "soundtrack": {"name": _sound_name(sound), "url": sq.stamped_url(sound)}
+        if sound and Path(sound).exists() else None,
+        "segments": segs,
+        "total_s": round(sum(x["seconds"] for x in segs), 3),
+        "estimated_s": round(todo_s * render.sec_per_s()),
+        "jobs": [{"id": j["id"], "status": j["status"], "progress": j.get("progress") or 0, "message": j.get("message"),
+                  "segment_ids": (j.get("payload") or {}).get("segment_ids", [])} for j in jobs],
+        "exports": sq.exports(sid, services().cfg.data_dir),
+        "comfy_url": render.comfy_url(),
+    }
+
+
+def _sound_name(path: str) -> str:
+    meta = Path(path).with_suffix(".name")
+    return meta.read_text(encoding="utf-8").strip() if meta.exists() else Path(path).name
+
+
+@router.get("/sequences")
+def list_sequences() -> list[dict[str, Any]]:
+    return sq.list_all()
+
+
+@router.post("/sequences")
+def create_sequence(body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    seq = sq.create(str(body.get("name") or ""))
+    if body.get("size"):
+        sq.update(seq["id"], {"size": body["size"]})
+    return view(seq["id"])
+
+
+@router.get("/sequences/{sid}")
+def get_sequence(sid: str) -> dict[str, Any]:
+    return view(sid)
+
+
+@router.put("/sequences/{sid}")
+def put_sequence(sid: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    sq.update(sid, body)
+    return view(sid)
+
+
+@router.delete("/sequences/{sid}")
+def delete_sequence(sid: str) -> dict[str, Any]:
+    for j in _active_jobs(sid):
+        queue.cancel(j["id"])
+    sq.delete(sid, services().cfg.data_dir)
+    return ok()
+
+
+async def _save_upload(file: UploadFile, folder: Path, stem: str, allowed: set[str], what: str) -> Path:
+    ext = Path(file.filename or f"{stem}.bin").suffix.lower()
+    if ext not in allowed:
+        raise PodsmithError("UNSUPPORTED_FILE", f"{what} must be one of {', '.join(sorted(allowed))}", 400)
+    raw = folder / f"{stem}.upload{ext}"
+    with open(raw, "wb") as out:
+        shutil.copyfileobj(file.file, out)
+    return raw
+
+
+@router.post("/sequences/{sid}/image")
+async def upload_image(sid: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    """The first frame of the video. Replacing it puts every segment out of date (they all start from it)."""
+    sq.get(sid)
+    folder = sq.root(services().cfg.data_dir, sid)
+    raw = await _save_upload(file, folder, "image", IMAGE_EXT, "The image")
+    dst = folder / "image.png"
+    tmp = folder / ".image.png"
+    try:
+        ffmpeg.run(["-i", str(raw), "-frames:v", "1", str(tmp)])
+    except PodsmithError as e:
+        raise PodsmithError("UNSUPPORTED_FILE", "That image could not be read", 400) from e
+    finally:
+        raw.unlink(missing_ok=True)
+    tmp.replace(dst)
+    sq.set_file(sid, "image", dst)
+    return view(sid)
+
+
+@router.delete("/sequences/{sid}/image")
+def delete_image(sid: str) -> dict[str, Any]:
+    sq.set_file(sid, "image", None)
+    return view(sid)
+
+
+@router.post("/sequences/{sid}/soundtrack")
+async def upload_soundtrack(sid: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    """Optional audio laid under the stitched video (trimmed or padded with silence to the picture's length)."""
+    sq.get(sid)
+    folder = sq.root(services().cfg.data_dir, sid)
+    raw = await _save_upload(file, folder, "soundtrack", AUDIO_EXT, "The soundtrack")
+    try:
+        sq.probe_ok(raw)
+    except PodsmithError:
+        raw.unlink(missing_ok=True)
+        raise
+    dst = folder / f"soundtrack{raw.suffix}"  # set_file removes a previous soundtrack with another extension
+    raw.replace(dst)
+    dst.with_suffix(".name").write_text(file.filename or dst.name, encoding="utf-8")
+    sq.set_file(sid, "soundtrack", dst)
+    return view(sid)
+
+
+@router.delete("/sequences/{sid}/soundtrack")
+def delete_soundtrack(sid: str) -> dict[str, Any]:
+    seq = sq.get(sid)
+    if seq.get("soundtrack_path"):
+        Path(seq["soundtrack_path"]).with_suffix(".name").unlink(missing_ok=True)
+    sq.set_file(sid, "soundtrack", None)
+    return view(sid)
+
+
+@router.post("/sequences/{sid}/segments")
+def add_segment(sid: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    sq.get(sid)
+    sq.add_segment(sid, body.get("after_id"), str(body.get("prompt") or ""),
+                   float(body["duration_s"]) if body.get("duration_s") is not None else None)
+    return view(sid)
+
+
+@router.put("/sequences/{sid}/segments/{seg_id}")
+def put_segment(sid: str, seg_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    _own(sid, seg_id)
+    sq.update_segment(seg_id, body)
+    return view(sid)
+
+
+@router.delete("/sequences/{sid}/segments/{seg_id}")
+def delete_segment(sid: str, seg_id: str) -> dict[str, Any]:
+    _own(sid, seg_id)
+    if sq.rendering_now(sid) == seg_id:
+        raise PodsmithError("BUSY", "That segment is being generated; stop the render first", 409)
+    sq.delete_segment(seg_id)
+    return view(sid)
+
+
+@router.post("/sequences/{sid}/segments/{seg_id}/takes/{take_id}/select")
+def select_take(sid: str, seg_id: str, take_id: str) -> dict[str, Any]:
+    _own(sid, seg_id)
+    sq.select_take(seg_id, take_id)
+    return view(sid)
+
+
+def _own(sid: str, seg_id: str) -> None:
+    if sq.get_segment(seg_id)["sequence_id"] != sid:
+        raise PodsmithError("VALIDATION_ERROR", "segment does not belong to this sequence", 400)
+
+
+@router.post("/sequences/{sid}/render")
+def start_render(sid: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """Generate segments: ``segment_ids`` (default: every one that isn't up to date), plus any earlier segments they
+    need a start frame from. ``new_seed`` gives the listed segments a fresh seed first (a different take)."""
+    seq = sq.get(sid)
+    ids = body.get("segment_ids")
+    if ids:
+        for seg_id in ids:
+            _own(sid, seg_id)
+        if body.get("new_seed"):
+            for seg_id in ids:
+                sq.update_segment(seg_id, {"new_seed": True})
+        ids = sq.needed_for(seq, list(ids))
+    else:
+        ids = [ln.seg["id"] for ln in sq.chain(seq) if ln.status != "ready"]
+    if not ids:
+        return {"job_id": None, "nothing_to_do": True, **view(sid)}
+    empty = [str(ln.index + 1) for ln in sq.chain(seq) if ln.seg["id"] in ids and not sq.full_prompt(seq, ln.seg)]
+    if empty:
+        raise PodsmithError("VALIDATION_ERROR", f"Write a prompt for segment {', '.join(empty)} first", 400)
+    for seg_id in ids:
+        sq.set_error(seg_id, None)
+    job_id = queue.enqueue(JOB, {"sequence_id": sid, "segment_ids": ids}, ref_id=sid, priority=6)
+    return {"job_id": job_id, **view(sid)}
+
+
+@router.post("/sequences/{sid}/stitch")
+def stitch(sid: str) -> dict[str, Any]:
+    res = sq.stitch(sid, services().cfg.data_dir)
+    return {"result": res, **view(sid)}

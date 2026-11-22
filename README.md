@@ -14,6 +14,8 @@ recordings stay on your computer.
   transcripts and social-media audiograms.
 - **Video:** a talking-head video of the episode through your own ComfyUI and LTX-2.3: a portrait per speaker, the
   camera on whoever is talking, lip-synced in seamless chunks; or an audiogram over footage made from a prompt.
+- **Videos from an image:** start from a picture, prompt the video a few seconds at a time (each segment continues
+  from the last frame of the one before), keep the takes you like, and stitch them into one seamless video.
 
 **Guides:** [User guide](docs/USER_GUIDE.md) · [Script format](docs/SCRIPT_FORMAT.md) · [Changelog](CHANGELOG.md)
 

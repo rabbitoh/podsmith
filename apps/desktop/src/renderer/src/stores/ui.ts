@@ -6,6 +6,8 @@ export type Route =
   | { name: 'voice-clone' }
   | { name: 'voice-design' }
   | { name: 'project'; id: string; tab?: 'script' | 'timeline' | 'mix' | 'export' | 'video' | 'ai' }
+  | { name: 'videos' }
+  | { name: 'sequence'; id: string }
   | { name: 'settings'; tab?: string }
   | { name: 'first-run' }
 

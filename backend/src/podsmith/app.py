@@ -24,10 +24,11 @@ log = logging.getLogger("podsmith.app")
 
 HANDLER_MODULES = [
     "install", "selftest", "synthesize", "voices", "mix", "export", "ai", "audition", "scene", "video",
+    "sequence",
 ]
 ROUTER_MODULES = [
     "system", "engines", "jobs", "voices", "projects", "lines", "assets", "ai", "export", "audition", "scenes",
-    "video",
+    "video", "sequences",
 ]
 OPEN_PATHS = {"/api/v1/health"}
 
@@ -39,7 +40,7 @@ def _auto_eject_minutes() -> float:
 def _gpu_work_pending() -> bool:
     from .jobs import queue
 
-    gpu_types = set(queue.lane_types("gpu")) | {"video_render"}
+    gpu_types = set(queue.lane_types("gpu")) | {"video_render", "sequence_render"}
     return any(j["type"] in gpu_types for j in queue.list_jobs(status="queued,running", limit=500))
 
 

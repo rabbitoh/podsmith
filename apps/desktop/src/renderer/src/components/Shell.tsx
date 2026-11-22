@@ -13,6 +13,8 @@ const VoiceLibrary = lazy(() => import('../features/voices/VoiceLibrary'))
 const CloneWizard = lazy(() => import('../features/voices/CloneWizard'))
 const DesignStudio = lazy(() => import('../features/voices/DesignStudio'))
 const ProjectPage = lazy(() => import('../features/project/ProjectPage'))
+const SequenceList = lazy(() => import('../features/sequences/SequenceList'))
+const SequencePage = lazy(() => import('../features/sequences/SequencePage'))
 const SettingsPage = lazy(() => import('../features/settings/SettingsPage'))
 const FirstRunWizard = lazy(() => import('../features/settings/FirstRunWizard'))
 
@@ -28,6 +30,10 @@ function page(route: Route): ReactNode {
       return <DesignStudio />
     case 'project':
       return <ProjectPage key={route.id} id={route.id} tab={route.tab ?? 'script'} />
+    case 'videos':
+      return <SequenceList />
+    case 'sequence':
+      return <SequencePage key={route.id} id={route.id} />
     case 'settings':
       return <SettingsPage tab={route.tab} />
     case 'first-run':
@@ -54,7 +60,7 @@ function NavItem({ icon, label, active, onClick }: { icon: ReactNode; label: str
 export function Shell() {
   const route = useUi((s) => s.route)
   const navigate = useUi((s) => s.navigate)
-  const top = route.name === 'project' ? 'home' : route.name.startsWith('voice') ? 'voices' : route.name
+  const top = route.name === 'project' ? 'home' : route.name.startsWith('voice') ? 'voices' : route.name === 'sequence' ? 'videos' : route.name
 
   if (route.name === 'first-run') {
     return (
@@ -77,6 +83,7 @@ export function Shell() {
           </div>
           <NavItem icon={<Icon.Home size={18} />} label="Projects" active={top === 'home'} onClick={() => navigate({ name: 'home' })} />
           <NavItem icon={<Icon.Voices size={18} />} label="Voices" active={top === 'voices'} onClick={() => navigate({ name: 'voices' })} />
+          <NavItem icon={<Icon.Film size={18} />} label="Videos" active={top === 'videos'} onClick={() => navigate({ name: 'videos' })} />
           <div className="flex-1" />
           <NavItem icon={<Icon.Settings size={18} />} label="Settings" active={top === 'settings'} onClick={() => navigate({ name: 'settings' })} />
         </nav>
