@@ -56,8 +56,8 @@ MIN_TRANSITION_S, MAX_TRANSITION_S = 0.25, 3.0
 DEFAULT_DURATION_S = 5.0
 MIN_S, MAX_S = 1.0, 60.0
 # A segment longer than this is generated as several parts, each continuing from the one before (like a continuing
-# segment), and joined into one clip. LTX can do ~20 s in one go, but long single runs need more VRAM.
-MIN_PART_S, MAX_PART_S = 4.0, 20.0
+# segment), and joined into one clip. Long single runs need more VRAM (30 s is the most we offer in one go).
+MIN_PART_S, MAX_PART_S = 4.0, 30.0
 SEED_MAX = 2**31 - 1
 
 _rendering: dict[str, str] = {}  # sequence id -> segment being generated right now (one backend process)

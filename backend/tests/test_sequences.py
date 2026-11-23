@@ -271,7 +271,7 @@ def test_long_segment_is_made_in_parts_and_joined(api: Api, tmp_path: Path, fake
     assert v["segments"][0]["parts"] == 1 and v["segments"][0]["state"] == "stale"
     v = api.put(f"/sequences/{sid}", {"part_s": 4})
     assert v["segments"][0]["state"] == "ready"
-    assert api.put(f"/sequences/{sid}", {"part_s": 99})["settings"]["part_s"] == 20
+    assert api.put(f"/sequences/{sid}", {"part_s": 99})["settings"]["part_s"] == 30
 
     # a segment continuing from the long one starts from its joined clip's last frames
     api.put(f"/sequences/{sid}", {"part_s": 4})

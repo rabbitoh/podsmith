@@ -13,7 +13,7 @@ import type { Segment, SequenceView, SoundtrackMix, StitchResult } from './types
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp'
 const AUDIO_ACCEPT = '.wav,.mp3,.flac,.m4a,.aac,.ogg,.opus'
 const LENGTHS = [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60]
-const PART_LENGTHS = [5, 8, 10, 15, 20]
+const PART_LENGTHS = [5, 8, 10, 15, 20, 25, 30]
 const FADES = [0, 0.5, 1, 2, 3]
 const TRANSITION_LENGTHS = [0.25, 0.5, 1, 1.5, 2, 3]
 const MIX_OPTIONS: { value: SoundtrackMix; label: string }[] = [
