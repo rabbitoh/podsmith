@@ -230,8 +230,12 @@ above).
    - **Seed:** tick **Same for every segment** to generate every segment with one seed instead of a random one each.
      That can help the sound and look stay alike from segment to segment. **New take** is off while it's locked; the
      refresh button next to the seed picks a new one for the whole video.
+   - **Longest single generation** (default 10 s): a segment longer than this is made in parts, each carrying on from
+     the end of the one before like a continuing segment, and joined into one clip. Its card shows how many parts.
+     Lower it if long segments fail or ComfyUI runs out of graphics memory; raise it (up to 20 s) for fewer joins.
 4. **Segment 1:** describe what happens: the motion and the camera, not just the scene, since the picture already
-   sets the scene. Pick a length (2–20 s) and click **Generate**. The clip appears in the card when it's done.
+   sets the scene. Pick a length (2–60 s) and click **Generate**. The clip appears in the card when it's done. Every
+   part of a long segment follows the same prompt, so for action that changes along the way, use several segments.
 5. **Continue the shot** adds a segment that carries on from the end of the one before; describe what happens next.
    Or **Add a new shot**: drop a new picture into its card (or leave it empty to make the shot from its prompt alone)
    and choose how it's joined to the segment before: **Cut**, **Crossfade**, **Fade through black / white**,

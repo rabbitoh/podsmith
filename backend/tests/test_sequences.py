@@ -38,8 +38,17 @@ def _video(path: str) -> dict[str, Any]:
 
 
 def test_keep_frames_stays_on_the_8_frame_grid() -> None:
-    assert sq.keep_frames(5) == 120 and sq.keep_frames(0.1) == 24 and sq.keep_frames(99) == 480
+    assert sq.keep_frames(5) == 120 and sq.keep_frames(0.1) == 24 and sq.keep_frames(99) == 1440
     assert all(sq.keep_frames(d) % 8 == 0 for d in (1, 2.3, 4.9, 7.7, 13.1, 20))
+
+
+def test_long_segments_split_into_even_parts() -> None:
+    assert sq.split_keep(120, 240) == [120]
+    assert sq.split_keep(240, 96) == [80, 80, 80]
+    assert sq.split_keep(1440, 240) == [240] * 6
+    assert sq.split_keep(264, 240) == [136, 128]  # never a stub at the end
+    assert all(sum(sq.split_keep(k, m)) == k and max(sq.split_keep(k, m)) <= m
+               for k in range(8, 1448, 8) for m in (96, 192, 240, 480))
 
 
 def test_sequence_chains_segments_and_stitches(api: Api, tmp_path: Path, fake: FakeComfy) -> None:
@@ -232,6 +241,46 @@ def test_generated_sound_seed_lock_and_soundtrack_mix(api: Api, tmp_path: Path, 
     # back to silent: every take was made with sound, so all are out of date
     v = api.put(f"/sequences/{sid}", {"sound": "silent"})
     assert all(s["state"] == "stale" for s in v["segments"])
+
+
+def test_long_segment_is_made_in_parts_and_joined(api: Api, tmp_path: Path, fake: FakeComfy) -> None:
+    v = api.post("/sequences", {"name": "Long", "size": "768x768"})
+    sid, s1 = v["id"], v["segments"][0]["id"]
+    v = api.put(f"/sequences/{sid}", {"sound": "generate", "part_s": 4})
+    assert v["settings"]["part_s"] == 4
+    v = api.put(f"/sequences/{sid}/segments/{s1}", {"prompt": "a long slow pan along the coast", "duration_s": 10})
+    assert v["segments"][0]["parts"] == 3 and v["segments"][0]["seconds"] == 10
+    res = _render(api, sid)
+    assert res["rendered"] == 1 and len(fake.prompts) == 3  # 10 s in three parts of 80 frames
+    g1, g2, g3 = fake.prompts
+    assert "img8" not in g1 and "img8" in g2 and "img8" in g3  # parts 2 and 3 continue from the part before
+    assert [g["keep"]["inputs"]["batch_index"] for g in fake.prompts] == [0, 8, 8]
+    assert [g["empty"]["inputs"]["length"] for g in fake.prompts] == [81, 89, 89]
+    seg = sq.get_segment(s1)
+    take = sq.selected_take(seg)
+    assert take["keep"] == 240 and take["skip"] == 0
+    clip = Path(seg["clip_path"])
+    assert int(_video(str(clip))["nb_frames"]) == 240 and abs(_audio_s(clip) - 10.0) < 0.05
+    # each part's picture and sound, in order (green, blue, white; 300, 400, 500 Hz)
+    assert _pixel(clip, 40)[1] > 100 and _pixel(clip, 120)[2] > 200 and min(_pixel(clip, 200)) > 200
+    assert abs(_tone(clip, 1.5) - 300) < 20 and abs(_tone(clip, 5.0) - 400) < 20 and abs(_tone(clip, 8.5) - 500) < 20
+    assert sorted(f.suffix for f in clip.parent.iterdir()) == [".flac", ".mp4", ".png"]  # the parts are cleaned up
+
+    # a different part length would make it differently: out of date, and back again
+    v = api.put(f"/sequences/{sid}", {"part_s": 20})
+    assert v["segments"][0]["parts"] == 1 and v["segments"][0]["state"] == "stale"
+    v = api.put(f"/sequences/{sid}", {"part_s": 4})
+    assert v["segments"][0]["state"] == "ready"
+    assert api.put(f"/sequences/{sid}", {"part_s": 99})["settings"]["part_s"] == 20
+
+    # a segment continuing from the long one starts from its joined clip's last frames
+    api.put(f"/sequences/{sid}", {"part_s": 4})
+    api.post(f"/sequences/{sid}/segments", {"prompt": "the coast turns to cliffs", "duration_s": 2})
+    _render(api, sid)
+    assert len(fake.prompts) == 4 and "img8" in fake.prompts[3]
+    out = api.post(f"/sequences/{sid}/stitch")["result"]
+    assert out["frames"] == 288 and abs(_audio_s(out["path"]) - 12.0) < 0.05
+    assert abs(_tone(out["path"], 11.0) - 600) < 20
 
 
 def test_new_shot_from_an_image_with_a_transition(api: Api, tmp_path: Path, fake: FakeComfy) -> None:

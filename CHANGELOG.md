@@ -51,7 +51,9 @@ First release.
   Continuing segments start from the last 9 frames of the one before, so motion carries across the join without a
   pause. New shots start from their own image (or prompt alone) with a cut, crossfade, fade through black/white,
   wipe, slide or circle transition; fade in/out for the whole video. Optional LTX-generated sound (crossfaded across
-  continuing joins, mixable with a soundtrack) and a seed locked for every segment.
+  continuing joins, mixable with a soundtrack) and a seed locked for every segment. Segments up to 60 s: longer
+  than the longest single generation (5–20 s, default 10 s) they're made in parts that carry on from each other and
+  joined into one clip.
 - Eject speech models from the status bar or Settings to free GPU memory, and automatically after an idle timeout.
 
 ### Performance and robustness

@@ -12,7 +12,8 @@ import type { Segment, SequenceView, SoundtrackMix, StitchResult } from './types
 
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp'
 const AUDIO_ACCEPT = '.wav,.mp3,.flac,.m4a,.aac,.ogg,.opus'
-const LENGTHS = [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20]
+const LENGTHS = [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60]
+const PART_LENGTHS = [5, 8, 10, 15, 20]
 const FADES = [0, 0.5, 1, 2, 3]
 const TRANSITION_LENGTHS = [0.25, 0.5, 1, 1.5, 2, 3]
 const MIX_OPTIONS: { value: SoundtrackMix; label: string }[] = [
@@ -495,7 +496,19 @@ function LookAndSound({ view, onSave }: { view: SequenceView; onSave: (patch: Re
             </div>
           </Field>
         </div>
-        <div className="text-[11px] text-faint">Changing the sound or the seed puts generated segments out of date; their takes are kept, so changing back brings them back.</div>
+        <Field
+          label="Longest single generation"
+          hint="Segments longer than this are made in parts, each carrying on from the end of the one before, and joined into one clip. Shorter parts need less graphics memory; if long segments fail or ComfyUI runs out of memory, lower it."
+        >
+          <Select
+            ariaLabel="Longest single generation"
+            className="w-[200px]"
+            value={String(st.part_s)}
+            options={withValue(PART_LENGTHS, st.part_s).map((n) => ({ value: String(n), label: `${n} s` }))}
+            onChange={(x) => onSave({ part_s: Number(x) }, 'Could not change the generation length')}
+          />
+        </Field>
+        <div className="text-[11px] text-faint">Changing the sound, the seed or the longest generation puts generated segments out of date; their takes are kept, so changing back brings them back.</div>
       </div>
     </Section>
   )
@@ -604,6 +617,11 @@ function SegmentCard({
           {seg.state === 'rendering' && <Spinner size={10} />} {badge.label}
         </Badge>
         <div className="flex-1" />
+        {seg.parts > 1 && (
+          <span className="text-[11px] text-faint" title={`Longer than the longest single generation (Look & sound), so it's made in ${seg.parts} parts, each carrying on from the one before, and joined into one clip.`}>
+            {seg.parts} parts
+          </span>
+        )}
         <Select
           ariaLabel={`Length of segment ${seg.index + 1}`}
           className="h-7 text-xs w-[92px]"
@@ -675,7 +693,10 @@ function SegmentCard({
             }
             className="text-sm"
           />
-          <div className="text-[11px] text-faint">Describe the motion and camera, not just the scene; the picture already sets the scene.</div>
+          <div className="text-[11px] text-faint">
+            Describe the motion and camera, not just the scene; the picture already sets the scene.
+            {seg.parts > 1 && ' Each of its parts follows this same prompt, so for action that changes along the way, split it into several segments.'}
+          </div>
         </div>
       </div>
       {seg.clip_url && (

@@ -52,6 +52,14 @@ test('video sequence editor', async () => {
   expect(v.image_url).toBeTruthy()
   expect(v.segments.map((s) => s.state)).toEqual(['empty', 'waiting'])
 
+  // a segment longer than the longest single generation is made in parts
+  await page.getByLabel('Longest single generation').selectOption('5')
+  await page.getByLabel('Length of segment 2').selectOption('12')
+  await expect(page.getByRole('region', { name: 'Segment 2' }).getByText('3 parts')).toBeVisible()
+  await page.getByLabel('Length of segment 2').selectOption('3')
+  await expect(page.getByRole('region', { name: 'Segment 2' }).getByText('3 parts')).toBeHidden()
+  await page.getByLabel('Longest single generation').selectOption('10')
+
   // a new shot: its own image, a fade through black from segment 2; it doesn't wait for segment 2
   await page.getByRole('button', { name: 'Add a new shot' }).click()
   const shot = page.getByRole('region', { name: 'Segment 3' })

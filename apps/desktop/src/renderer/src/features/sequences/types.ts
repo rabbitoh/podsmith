@@ -28,6 +28,8 @@ export interface Segment {
   prompt: string
   duration_s: number
   seconds: number
+  /** generations this segment is made in (longer than the video's longest single generation: several) */
+  parts: number
   seed: number
   start: 'continue' | 'new'
   image_url: string | null
@@ -70,6 +72,8 @@ export interface SequenceSettings {
   fade_in_s: number
   fade_out_s: number
   soundtrack_mix: SoundtrackMix
+  /** longest single generation; longer segments are made in parts */
+  part_s: number
 }
 
 export interface SequenceView {

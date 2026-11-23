@@ -42,6 +42,7 @@ def view(sid: str) -> dict[str, Any]:
         segs.append({
             "id": s["id"], "index": ln.index, "prompt": s.get("prompt") or "", "duration_s": s["duration_s"],
             "seed": sq.seed_of(seq, s), "seconds": round(sq.keep_frames(s["duration_s"]) / sq.FPS, 3),
+            "parts": len(sq.split_keep(sq.keep_frames(s["duration_s"]), sq.part_frames(seq))),
             "status": ln.status, "state": state, "error": s.get("error"), "start_url": sq.stamped_url(ln.start),
             "start": "new" if ln.new_shot else "continue", "image_url": sq.stamped_url(s.get("image_path")),
             "transition": s.get("transition") or "cut", "transition_s": s.get("transition_s") or 1.0,

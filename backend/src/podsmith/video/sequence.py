@@ -48,13 +48,16 @@ from .comfy import ComfyClient
 FPS = render.FPS
 SOUNDS = ("silent", "generate")
 DEFAULTS: dict[str, Any] = {"size": "1280x704", "style": "", "sound": "silent", "seed_lock": False, "seed": 0,
-                            "fade_in_s": 0.0, "fade_out_s": 0.0, "soundtrack_mix": "half"}
+                            "fade_in_s": 0.0, "fade_out_s": 0.0, "soundtrack_mix": "half", "part_s": 10.0}
 CONTEXT = 9  # frames a continuing segment starts from (1 + 8: one image, then one LTX latent frame)
 SKIP = CONTEXT - 1  # ... of which these come back before the clip starts on the hand-off frame
 MAX_FADE_S = 5.0
 MIN_TRANSITION_S, MAX_TRANSITION_S = 0.25, 3.0
 DEFAULT_DURATION_S = 5.0
-MIN_S, MAX_S = 1.0, 20.0
+MIN_S, MAX_S = 1.0, 60.0
+# A segment longer than this is generated as several parts, each continuing from the one before (like a continuing
+# segment), and joined into one clip. LTX can do ~20 s in one go, but long single runs need more VRAM.
+MIN_PART_S, MAX_PART_S = 4.0, 20.0
 SEED_MAX = 2**31 - 1
 
 _rendering: dict[str, str] = {}  # sequence id -> segment being generated right now (one backend process)
@@ -65,6 +68,21 @@ def keep_frames(duration_s: float) -> int:
     """Frames a segment contributes: a multiple of 8 (so it generates 8k + 1) close to the requested length."""
     d = min(MAX_S, max(MIN_S, float(duration_s)))
     return max(8, round(d * FPS / 8) * 8)
+
+
+def part_frames(seq: dict[str, Any]) -> int:
+    """The most frames one generation makes for this video (a multiple of 8)."""
+    part_s = min(MAX_PART_S, max(MIN_PART_S, float(seq["settings"].get("part_s") or DEFAULTS["part_s"])))
+    return max(8, round(part_s * FPS / 8) * 8)
+
+
+def split_keep(keep: int, most: int) -> list[int]:
+    """Split a segment's frames into as few parts as fit ``most`` frames each, all multiples of 8 and as even as
+    possible (so no part is a stub)."""
+    units, per = keep // 8, max(1, most // 8)
+    n = -(-units // per)
+    base, extra = divmod(units, n)
+    return [(base + (1 if i < extra else 0)) * 8 for i in range(n)]
 
 
 def root(data_dir: Path, sid: str, *parts: str) -> Path:
@@ -142,6 +160,8 @@ def update(sid: str, patch: dict[str, Any]) -> dict[str, Any]:
     for k in ("fade_in_s", "fade_out_s"):
         if k in patch:
             settings[k] = round(min(MAX_FADE_S, max(0.0, float(patch[k] or 0))), 3)
+    if "part_s" in patch:
+        settings["part_s"] = round(min(MAX_PART_S, max(MIN_PART_S, float(patch["part_s"] or DEFAULTS["part_s"]))), 3)
     if "seed" in patch:
         settings["seed"] = int(patch["seed"]) % (SEED_MAX + 1)
     if patch.get("new_seed"):
@@ -344,6 +364,9 @@ def input_hash(seq: dict[str, Any], seg: dict[str, Any], start_hash: str | None,
         inputs["context"] = CONTEXT
     if seq["settings"].get("sound") == "generate":
         inputs["sound"] = "generate"
+    parts = split_keep(inputs["keep"], part_frames(seq))
+    if len(parts) > 1:
+        inputs["parts"] = parts
     return hashlib.sha1(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -456,6 +479,10 @@ def context_frames(link: Link, work: Path, size: tuple[int, int]) -> list[Path]:
     at the video size."""
     assert link.context is not None and link.start is not None
     clip, keep = link.context
+    return _context(clip, keep, link.start, work, size)
+
+
+def _context(clip: Path, keep: int, hand: Path, work: Path, size: tuple[int, int]) -> list[Path]:
     width, height = size
     folder = work / ".context"
     shutil.rmtree(folder, ignore_errors=True)
@@ -465,11 +492,32 @@ def context_frames(link: Link, work: Path, size: tuple[int, int]) -> list[Path]:
     ffmpeg.run(["-i", str(clip), "-vf", f"select='gte(n\\,{first})',{fit}", "-fps_mode", "passthrough",
                 "-start_number", "0", str(folder / "f%02d.png")])
     frames = sorted(folder.glob("f*.png"))[-SKIP:]
-    ffmpeg.run(["-i", str(link.start), "-vf", fit, "-frames:v", "1", str(folder / "hand.png")])
+    ffmpeg.run(["-i", str(hand), "-vf", fit, "-frames:v", "1", str(folder / "hand.png")])
     frames.append(folder / "hand.png")
     if len(frames) != CONTEXT:  # a clip shorter than 8 frames can't happen (keep_frames >= 8), but don't guess
         raise PodsmithError("SEQUENCE_GAP", "Could not read the end of the segment before", 500)
     return frames
+
+
+def _join_parts(files: list[tuple[Path, Path, Path | None]], keeps: list[int], skip: int, mp4: Path, png: Path,
+                sound: Path | None, work: Path) -> None:
+    """One take from the parts of a long segment: the clips joined (stream copy), the last part's hand-off frame, and
+    the parts' sound crossfaded over their overlaps, laid out like a single generation's (from frame 0, ``skip``
+    frames before the clip)."""
+    pcs = [joins.Piece(f[0], k, 0 if i == 0 else SKIP, f[2], "cut" if i == 0 else "continue")
+           for i, (f, k) in enumerate(zip(files, keeps, strict=True))]
+    joined = mp4.with_name(f"{mp4.stem}.joined.mp4")
+    joins.picture(pcs, joined, work)
+    joined.replace(mp4)
+    files[-1][1].replace(png)
+    if sound is not None:
+        pcs[0] = joins.Piece(files[0][0], skip + keeps[0], 0, files[0][2], "cut")  # keep the lead-in before the clip
+        wav = work / ".parts.wav"
+        try:
+            joins.generated_sound(pcs, wav, work)
+            ffmpeg.run(["-i", str(wav), "-c:a", "flac", str(sound)])
+        finally:
+            wav.unlink(missing_ok=True)
 
 
 def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderContext,
@@ -513,8 +561,10 @@ def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderCont
             skip = SKIP if link.context else 0
             generate_sound = seq["settings"]["sound"] == "generate"
             seed = seed_of(seq, link.seg)
+            parts = split_keep(keep, part_frames(seq))
             rate = render.eta_rate(samples)
-            rc.progress(n / len(order), f"{label} of {len(chain(seq))} · about {render._fmt_eta(rate * keep / FPS)}")
+            of = f"{label} of {len(chain(seq))}"
+            rc.progress(n / len(order), f"{of} · about {render._fmt_eta(rate * keep / FPS)}")
             with _rendering_lock:
                 _rendering[sid] = seg_id
             t0 = time.time()
@@ -522,12 +572,33 @@ def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderCont
             folder = root(data_dir, sid, "segments", seg_id)
             mp4, png = folder / f"take-{take_id}.mp4", folder / f"take-{take_id}.png"
             sound = folder / f"take-{take_id}.flac" if generate_sound else None
+            made: list[tuple[Path, Path, Path | None]] = []  # each part's clip, hand-off frame and sound
+            generated = 0  # frames generated, including the context frames that come back
             try:
                 src = context_frames(link, work, (width, height)) if link.context else link.start
-                silence = None if generate_sound else render.silent_audio(work / ".audio.wav", (skip + keep) / FPS)
-                render.run_one(c, src, silence, full_prompt(seq, link.seg), (width, height), skip + keep + 1, keep, seed,
-                               f"podsmith/seq-{sid[-8:]}/{seg_id[-8:]}-{take_id[-6:]}", mp4, png, work, rc.check, label,
-                               skip=skip, sound=sound)
+                part_skip = skip
+                for p, k in enumerate(parts):
+                    rc.check()
+                    if len(parts) == 1:
+                        files, p_label = (mp4, png, sound), label
+                    else:
+                        stem = f"take-{take_id}-part{p + 1}"
+                        files = (folder / f"{stem}.mp4", folder / f"{stem}.png",
+                                 folder / f"{stem}.flac" if generate_sound else None)
+                        p_label = f"{label} part {p + 1}"
+                        left = sum(parts[p:])
+                        rc.progress((n + (keep - left) / keep) / len(order), f"{of} · part {p + 1} of {len(parts)} · "
+                                    f"about {render._fmt_eta(rate * left / FPS)}")
+                    made.append(files)
+                    silence = None if generate_sound else render.silent_audio(work / ".audio.wav", (part_skip + k) / FPS)
+                    render.run_one(c, src, silence, full_prompt(seq, link.seg), (width, height), part_skip + k + 1, k,
+                                   seed, f"podsmith/seq-{sid[-8:]}/{seg_id[-8:]}-{take_id[-6:]}", files[0], files[1],
+                                   work, rc.check, p_label, skip=part_skip, sound=files[2])
+                    generated += part_skip + k
+                    if p + 1 < len(parts):  # the next part continues from this one's last frames
+                        src, part_skip = _context(files[0], k, files[1], work, (width, height)), SKIP
+                if len(parts) > 1:
+                    _join_parts(made, parts, skip, mp4, png, sound, work)
                 if sound is not None:
                     render.add_sound(mp4, sound, skip / FPS, keep / FPS)
             except PodsmithError as e:
@@ -539,14 +610,18 @@ def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderCont
             finally:
                 with _rendering_lock:
                     _rendering.pop(sid, None)
-            samples.append((time.time() - t0, (skip + keep) / FPS))
+                if len(parts) > 1:
+                    for f in (x for files in made for x in files):
+                        if f is not None:
+                            f.unlink(missing_ok=True)
+            samples.append((time.time() - t0, generated / FPS))
             _add_take(seg_id, {"id": take_id, "made_hash": link.hash, "clip": str(mp4), "last": str(png),
                                "audio": str(sound) if sound else None, "last_hash": render.file_hash(png), "seed": seed,
                                "prompt": link.seg.get("prompt") or "", "duration_s": link.seg["duration_s"],
                                "keep": keep, "skip": skip, "size": seq["settings"]["size"], "created_at": now_iso()})
             rendered += 1
     finally:
-        for tmp in (".start.png", ".audio.wav", ".blank.png"):
+        for tmp in (".start.png", ".audio.wav", ".blank.png", ".parts.wav"):
             (work / tmp).unlink(missing_ok=True)
         shutil.rmtree(work / ".context", ignore_errors=True)
         c.free()
