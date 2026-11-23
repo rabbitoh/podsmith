@@ -68,6 +68,9 @@ export default function HomePage() {
               e.target.value = ''
             }}
           />
+          <Button variant="ghost" icon={<Icon.Folder size={14} />} title="Each project is a folder in here, named by its ID" onClick={() => void window.podsmith.openFolder(['projects'])}>
+            Open projects folder
+          </Button>
           <Button variant="ghost" icon={<Icon.Upload size={14} />} loading={restore.isPending} onClick={() => restoreInput.current?.click()}>
             Restore backup
           </Button>

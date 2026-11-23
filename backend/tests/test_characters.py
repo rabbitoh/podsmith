@@ -1,0 +1,131 @@
+"""Characters for video sequences: @Name in prompts, the shared cast, and shots' starting pictures made with Qwen
+Image (against the fake ComfyUI from test_video)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from conftest import Api
+from test_video import FakeComfy, _png
+
+from podsmith.video import characters as chars
+from podsmith.video import qwen
+from podsmith.video import sequence as sq
+from podsmith.video.comfy import ComfyClient
+
+
+@pytest.fixture
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeComfy:
+    f = FakeComfy(tmp_path)
+    monkeypatch.setattr(sq, "ComfyClient", lambda url: ComfyClient(url, transport=httpx.MockTransport(f)))
+    return f
+
+
+def _cast(tmp_path: Path) -> list[dict[str, Any]]:
+    img = tmp_path / "mara.png"
+    img.write_bytes(b"png")
+    return [{"name": "Mara", "description": "woman in her 30s, short red hair", "image_path": str(img)},
+            {"name": "Old Tom", "description": "", "image_path": str(tmp_path / "missing.png")},
+            {"name": "Tom", "description": "a grey cat", "image_path": None}]
+
+
+def test_mentions_expand_once_with_the_description(tmp_path: Path) -> None:
+    cast = _cast(tmp_path)
+    text = "@mara waves at @Old Tom while @Tom sleeps; @Mara laughs. @Bob's hat"
+    assert [c["name"] for c in chars.mentioned(text, cast)] == ["Mara", "Old Tom", "Tom"]  # longest name wins
+    assert chars.expand(text, cast) == ("Mara (woman in her 30s, short red hair) waves at Old Tom while Tom (a grey "
+                                        "cat) sleeps; Mara laughs. Bob's hat")
+    assert chars.expand("no characters here", cast) == "no characters here"
+    assert chars.expand("@Tomato soup", cast) == "Tomato soup"  # not a name: the @ goes, nothing else
+
+
+def test_picture_prompt_introduces_characters_with_pictures(tmp_path: Path) -> None:
+    cast = _cast(tmp_path)
+    prompt, refs = chars.picture_prompt("@Mara and @Tom on a sofa", cast, "35 mm film")
+    assert refs == [Path(cast[0]["image_path"])]  # Tom has no picture: described in words instead
+    assert prompt.startswith("Mara (woman in her 30s, short red hair) looks exactly as in <image1>.")
+    assert "\n\nMara and Tom (a grey cat) on a sofa\n\n35 mm film" in prompt
+    assert chars.picture_prompt("a quiet beach at dawn", cast) == ("a quiet beach at dawn", [])
+
+
+def test_qwen_graph_and_canvas() -> None:
+    assert qwen.canvas(1280, 704) == (1376, 768) and qwen.canvas(768, 768) == (1024, 1024)
+    assert qwen.canvas(704, 1280) == (768, 1376)
+    g = qwen.build(qwen.PictureSpec("<image1> on a beach", 1376, 768, 7, ["a.png", "b.png"]))
+    enc = g["qenc"]["inputs"]
+    assert enc["images.image_1"] == ["qref1", 0] and enc["images.image_2"] == ["qref2", 0]
+    assert g["qref2"]["inputs"]["image"] == "b.png" and g["qempty"]["inputs"]["width"] == 1376
+    assert g["qks"]["inputs"]["latent_image"] == ["qempty", 0] and g["qks"]["inputs"]["cfg"] == 1.0
+    with pytest.raises(ValueError):
+        qwen.build(qwen.PictureSpec("x", 100, 768, 1))
+
+
+def _render(api: Api, sid: str) -> None:
+    job = api.post(f"/sequences/{sid}/render", {})["job_id"]
+    assert api.wait_job(job, 120)["status"] == "done"
+
+
+def _err(api: Api, method: str, path: str, **kw: Any) -> tuple[int, str]:
+    r = api.raw(method, path, **kw)
+    return r.status_code, r.json()["error"]["code"] if r.status_code >= 400 else ""
+
+
+def test_characters_in_prompts_and_pictures(api: Api, tmp_path: Path, fake: FakeComfy) -> None:
+    v = api.post("/sequences", {"name": "Café", "size": "768x768"})
+    sid, s1 = v["id"], v["segments"][0]["id"]
+    api.put(f"/sequences/{sid}/segments/{s1}", {"prompt": "a waiter pours coffee", "duration_s": 2})
+    _render(api, sid)
+    assert api.get(f"/sequences/{sid}")["segments"][0]["state"] == "ready"
+
+    # the shared cast; a prompt that names no one stays up to date when characters are added
+    cast = api.post("/characters", {"name": " Mara ", "description": "short red hair"})
+    assert [c["name"] for c in cast] == ["Mara"] and cast[0]["image_url"] is None
+    mara = cast[0]["id"]
+    assert _err(api, "POST", "/characters", json={"name": "mara"}) == (409, "CHARACTER_EXISTS")
+    assert _err(api, "POST", "/characters", json={"name": "@Joe"}) == (422, "VALIDATION_ERROR")
+    joe = next(c["id"] for c in api.post("/characters", {"name": "Joe"}) if c["name"] == "Joe")
+    r = api.raw("POST", f"/characters/{mara}/image", files=[("file", ("m.png", _png(tmp_path / "m.png", "red"), "image/png"))])
+    assert r.status_code == 200 and next(c for c in r.json() if c["id"] == mara)["image_url"]
+    v = api.get(f"/sequences/{sid}")
+    assert v["segments"][0]["state"] == "ready" and [c["name"] for c in v["characters"]] == ["Joe", "Mara"]
+
+    # @Name in a segment prompt: the LTX prompt gets the description the first time
+    api.put(f"/sequences/{sid}/segments/{s1}", {"prompt": "@Mara sips coffee and @mara smiles"})
+    _render(api, sid)
+    assert fake.prompts[-1]["pos"]["inputs"]["text"] == "Mara (short red hair) sips coffee and Mara smiles"
+    # changing the description changes the prompt: out of date; a rename follows into the prompt
+    api.put(f"/characters/{mara}", {"description": "long red hair"})
+    assert api.get(f"/sequences/{sid}")["segments"][0]["state"] == "stale"
+    api.put(f"/characters/{mara}", {"description": "short red hair", "name": "Mara Lee"})
+    v = api.get(f"/sequences/{sid}")
+    assert v["segments"][0]["prompt"] == "@Mara Lee sips coffee and @Mara Lee smiles" and v["segments"][0]["state"] == "stale"
+
+    # segment 1's picture is the video's start image, made from the picture prompt with Mara's picture as reference
+    v = api.post(f"/sequences/{sid}/segments/{s1}/picture", {"picture_prompt": "@Mara Lee and @Joe at a café table"})
+    assert v["segments"][0]["picture_prompt"] == "@Mara Lee and @Joe at a café table" and v["segments"][0]["picture_job"]
+    assert api.wait_job(v["job_id"], 120)["status"] == "done"
+    g = fake.prompts[-1]
+    assert g["qenc"]["inputs"]["images.image_1"] == ["qref1", 0] and "images.image_2" not in g["qenc"]["inputs"]
+    assert g["qenc"]["inputs"]["prompt"].startswith("Mara Lee (short red hair) looks exactly as in <image1>.")
+    assert "Mara Lee and Joe at a café table" in g["qenc"]["inputs"]["prompt"] and "podsmith_character_1.png" in fake.uploads
+    assert (g["qempty"]["inputs"]["width"], g["qempty"]["inputs"]["height"]) == (1024, 1024)
+    v = api.get(f"/sequences/{sid}")
+    assert v["image_url"] and v["segments"][0]["picture_job"] is None and v["segments"][0]["start_url"]
+
+    # a new shot gets its own picture; a continuing segment has none
+    v = api.post(f"/sequences/{sid}/segments", {"start": "new"})
+    s2 = v["segments"][1]["id"]
+    v = api.post(f"/sequences/{sid}/segments/{s2}/picture", {"picture_prompt": "@Joe alone at the counter"})
+    assert api.wait_job(v["job_id"], 120)["status"] == "done"
+    assert "images.image_1" not in fake.prompts[-1]["qenc"]["inputs"]  # Joe has no picture
+    assert api.get(f"/sequences/{sid}")["segments"][1]["image_url"]
+    s3 = api.post(f"/sequences/{sid}/segments", {})["segments"][2]["id"]
+    assert _err(api, "POST", f"/sequences/{sid}/segments/{s3}/picture", json={"picture_prompt": "x"})[0] == 400
+    assert _err(api, "POST", f"/sequences/{sid}/segments/{s2}/picture", json={"picture_prompt": " "})[0] == 400
+
+    # deleting a character leaves the name in the prompt, without the @
+    api.delete(f"/characters/{joe}")
+    assert sq.full_prompt(sq.get(sid), sq.get_segment(s2) | {"prompt": "@Joe waves"}) == "Joe waves"

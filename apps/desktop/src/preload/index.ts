@@ -15,6 +15,7 @@ const bridge: PodsmithBridge = {
   chooseFolder: (title) => ipcRenderer.invoke('dialog:chooseFolder', title),
   reveal: (path) => ipcRenderer.invoke('shell:reveal', path),
   openPath: (path) => ipcRenderer.invoke('shell:openPath', path),
+  openFolder: (parts) => ipcRenderer.invoke('shell:openFolder', parts),
   installFfmpeg: () => ipcRenderer.invoke('system:installFfmpeg'),
   secrets: {
     status: () => ipcRenderer.invoke('secrets:status'),

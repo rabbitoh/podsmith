@@ -24,7 +24,8 @@ const LABELS: Record<string, string> = {
   backchannel_bank: 'Backchannel bank',
   peaks: 'Waveform peaks',
   video_render: 'Episode video',
-  sequence_render: 'Video segments'
+  sequence_render: 'Video segments',
+  sequence_picture: 'Shot picture'
 }
 
 export function jobLabel(j: Job): string {

@@ -114,6 +114,9 @@ export default function ProjectPage({ id, tab }: { id: string; tab: string }) {
           ))}
         </nav>
         <div className="flex-1" />
+        <IconButton label="Open this project's folder" onClick={() => void window.podsmith.openFolder(['projects', id])}>
+          <Icon.Folder size={15} />
+        </IconButton>
         <div className="text-xs text-muted flex gap-3 mr-2">
           {working > 0 && (
             <span className="flex items-center gap-1.5 text-accent">

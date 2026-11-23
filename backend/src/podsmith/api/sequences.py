@@ -11,6 +11,7 @@ from fastapi import APIRouter, Body, File, UploadFile
 from ..audio import ffmpeg
 from ..errors import PodsmithError
 from ..jobs import queue
+from ..video import characters as chars
 from ..video import render
 from ..video import sequence as sq
 from .deps import ok, services
@@ -19,16 +20,18 @@ from .video import IMAGE_EXT
 router = APIRouter()
 AUDIO_EXT = {".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus"}
 JOB = "sequence_render"
+PICTURE_JOB = "sequence_picture"
 
 
-def _active_jobs(sid: str) -> list[dict[str, Any]]:
-    return [j for j in queue.list_jobs(status="queued,running") if j["type"] == JOB and j.get("ref_id") == sid]
+def _active_jobs(sid: str, type_: str = JOB) -> list[dict[str, Any]]:
+    return [j for j in queue.list_jobs(status="queued,running") if j["type"] == type_ and j.get("ref_id") == sid]
 
 
 def view(sid: str) -> dict[str, Any]:
     seq = sq.get(sid)
     links = sq.chain(seq)
     jobs = _active_jobs(sid)
+    pictures = {(j.get("payload") or {}).get("segment_id"): j for j in _active_jobs(sid, PICTURE_JOB)}
     queued = {s for j in jobs for s in (j.get("payload") or {}).get("segment_ids", [])}
     now = sq.rendering_now(sid)
     segs = []
@@ -47,7 +50,9 @@ def view(sid: str) -> dict[str, Any]:
             "start": "new" if ln.new_shot else "continue", "image_url": sq.stamped_url(s.get("image_path")),
             "transition": s.get("transition") or "cut", "transition_s": s.get("transition_s") or 1.0,
             "clip_url": sq.stamped_url(s.get("clip_path")), "last_url": sq.stamped_url(s.get("last_path")),
-            "take_id": s.get("take_id"),
+            "take_id": s.get("take_id"), "picture_prompt": s.get("picture_prompt") or "",
+            "picture_job": {"id": pictures[s["id"]]["id"], "status": pictures[s["id"]]["status"]}
+            if s["id"] in pictures else None,
             "takes": [{"id": t["id"], "seed": t["seed"], "created_at": t["created_at"], "prompt": t.get("prompt", ""),
                        "current": ln.hash is not None and t["made_hash"] == ln.hash} for t in takes]})
     todo_s = sum(x["seconds"] for x in segs if x["status"] != "ready")
@@ -65,7 +70,13 @@ def view(sid: str) -> dict[str, Any]:
                   "segment_ids": (j.get("payload") or {}).get("segment_ids", [])} for j in jobs],
         "exports": sq.exports(sid, services().cfg.data_dir),
         "comfy_url": render.comfy_url(),
+        "characters": character_views(),
     }
+
+
+def character_views() -> list[dict[str, Any]]:
+    return [{"id": c["id"], "name": c["name"], "description": c.get("description") or "",
+             "image_url": sq.stamped_url(c.get("image_path"))} for c in chars.list_all()]
 
 
 def _sound_name(path: str) -> str:
@@ -99,7 +110,7 @@ def put_sequence(sid: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 @router.delete("/sequences/{sid}")
 def delete_sequence(sid: str) -> dict[str, Any]:
-    for j in _active_jobs(sid):
+    for j in _active_jobs(sid) + _active_jobs(sid, PICTURE_JOB):
         queue.cancel(j["id"])
     sq.delete(sid, services().cfg.data_dir)
     return ok()
@@ -249,6 +260,25 @@ def start_render(sid: str, body: dict[str, Any] = Body(default={})) -> dict[str,
     for seg_id in ids:
         sq.set_error(seg_id, None)
     job_id = queue.enqueue(JOB, {"sequence_id": sid, "segment_ids": ids}, ref_id=sid, priority=6)
+    return {"job_id": job_id, **view(sid)}
+
+
+@router.post("/sequences/{sid}/segments/{seg_id}/picture")
+def make_picture(sid: str, seg_id: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """Make a shot's starting picture with Qwen Image from its picture prompt (``picture_prompt`` in the body saves
+    it first), with the characters it names as references."""
+    _own(sid, seg_id)
+    if "picture_prompt" in body:
+        sq.update_segment(seg_id, {"picture_prompt": body["picture_prompt"]})
+    seq = sq.get(sid)
+    sq.shot_start(seq, seg_id)
+    if not (sq.get_segment(seg_id).get("picture_prompt") or "").strip():
+        raise PodsmithError("VALIDATION_ERROR", "Describe the picture first", 400)
+    if any((j.get("payload") or {}).get("segment_id") == seg_id for j in _active_jobs(sid, PICTURE_JOB)):
+        raise PodsmithError("BUSY", "That picture is already being made", 409)
+    if sq.rendering_now(sid) == seg_id:
+        raise PodsmithError("BUSY", "That segment is being generated; wait for it or stop it first", 409)
+    job_id = queue.enqueue(PICTURE_JOB, {"sequence_id": sid, "segment_id": seg_id}, ref_id=sid, priority=6)
     return {"job_id": job_id, **view(sid)}
 
 

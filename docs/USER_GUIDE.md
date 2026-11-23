@@ -72,6 +72,10 @@ another machine (**Voices → Import** brings it back). Any voice works with eve
 **Projects → New project:** name it, choose a type (podcast, dialogue, narration…) and add up to 8 speakers, each with
 a voice. You can change the cast any time in the **Cast** panel on the left of the Script tab.
 
+**Where projects are on disk:** each project is a folder in `<data folder>/projects`, named by its ID (the data folder
+is chosen in Settings → General). **Open projects folder** on the Projects page opens that folder, and the folder
+button at the top right of a project opens its own folder.
+
 ### Write a script
 
 The **Script** tab is a list of lines. Each line has a speaker, text and a status dot (draft, queued, ready, failed).
@@ -248,6 +252,26 @@ above).
      it, or instead of it.
    - **Fade in from black / Fade out to black** for the start and end of the whole video (the sound fades too).
 
+**Characters.** Under **Characters**, add the people (or animals, robots, ...) that appear in your videos: a name,
+a short description of how they look (e.g. "woman in her 30s, short red hair, green raincoat") and a clear picture
+of them, ideally showing the face and clothes. Characters are shared by all your videos. Name one in a prompt with
+`@`, e.g. `@Mara walks to the door`:
+
+- In a **segment's prompt**, the first `@Mara` becomes "Mara (woman in her 30s, ...)" when it's sent to LTX, so the
+  look is described the same way every time. Changing a character's description puts the segments that name them
+  out of date; renaming one updates every prompt that names them.
+- A **shot's picture** (segment 1's start image, or a new shot's image) can be made for you: describe the first
+  frame in the **Make the start image / shot's picture with Qwen Image** box under the card, e.g. `@Mara and @Joe sit
+  at a café table by the window at dusk, medium shot`, and click **Make the picture**. Qwen Image 2.1 in your
+  ComfyUI draws the scene with the named characters taken from their pictures (up to 10), at the video's shape. It
+  takes about 30 s. Characters without a picture are described in words instead. **Make a new picture** tries again;
+  the new picture replaces the old one, so that shot's segments need generating again. The picture uses the video's
+  **Style** too. Needs the Qwen Image 2.1 models in ComfyUI (the "Image Edit (Qwen Image 2.1)" template's set).
+
+LTX only sees a shot's first picture and the prompt, so characters stay closest to their picture at the start of a
+shot; faces can drift a little in long shots or wide, small framings. A new shot from a fresh picture brings them
+back.
+
 **Takes.** Not happy with a segment? **New take** generates it again with a new random seed. Every take is kept, so
 use the arrows (**Take 2 of 3**) to go back to one you liked better.
 
@@ -268,7 +292,8 @@ re-encoding; transitions and fades re-encode the video once (high quality).
 
 Generating runs in the background (watch it in **Jobs**). Podsmith's speech models are ejected first so ComfyUI gets
 the GPU. **Stop** keeps the segments already finished. Stitched videos are listed under **Stitch** and saved in
-`<data folder>/sequences/<id>/exports`. Long continuous shots can slowly drift in colour or detail, because each
+`<data folder>/sequences/<id>/exports`; the folder button next to the video's name opens its folder, and **Open videos
+folder** on the Videos page opens the folder that holds them all. Long continuous shots can slowly drift in colour or detail, because each
 segment inherits the one before. A strong **Style** line helps, and so does keeping segments to 5–10 s; a new shot
 from a fresh picture resets the drift.
 

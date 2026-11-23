@@ -116,6 +116,13 @@ class FakeComfy:
             g = json.loads(req.content)["prompt"]
             pid = f"p{len(self.prompts)}"
             self.prompts.append(g)
+            if "qsave" in g:  # Qwen Image: a solid-colour picture at the canvas size
+                png = self.out / f"{pid}.png"
+                e = g["qempty"]["inputs"]
+                ffmpeg.run(["-f", "lavfi", "-i", f"color=c=yellow:s={e['width']}x{e['height']}", "-frames:v", "1", str(png)])
+                self.history[pid] = {"status": {"status_str": "success", "completed": True},
+                                     "outputs": {"qsave": {"images": [{"filename": png.name, "subfolder": "", "type": "temp"}]}}}
+                return httpx.Response(200, json={"prompt_id": pid})
             keep, w, h = g["keep"]["inputs"]["length"], g["empty"]["inputs"]["width"] * 2, g["empty"]["inputs"]["height"] * 2
             mp4, png = self.out / f"{pid}.mp4", self.out / f"{pid}.png"
             colour = ["red", "green", "blue", "white"][len(self.prompts) % 4]

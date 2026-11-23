@@ -27,6 +27,8 @@ export interface PodsmithBridge {
   chooseFolder: (title: string) => Promise<string | null>
   reveal: (path: string) => Promise<boolean>
   openPath: (path: string) => Promise<boolean>
+  /** open a folder inside the data folder in Explorer: [] is the data folder, ['projects', id] a project's */
+  openFolder: (parts: string[]) => Promise<boolean>
   installFfmpeg: () => Promise<{ ok: boolean; output: string }>
   secrets: {
     status: () => Promise<SecretStatus>

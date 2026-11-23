@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, session } from 'electron'
 import { join, resolve, sep } from 'node:path'
+import { mkdirSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { BackendProcess, type BackendInfo } from './backend-process'
 import { getSecret, hasSecret, setSecret } from './secrets'
@@ -135,6 +136,14 @@ function registerIpc(): void {
     if (!insideDataDir(p)) return false
     await shell.openPath(p)
     return true
+  })
+  // a folder in the data folder (e.g. ['sequences', id]) in Explorer, made first if nothing has been saved there yet
+  ipcMain.handle('shell:openFolder', async (_e, parts: string[]) => {
+    const base = resolve(loadConfig().dataDir)
+    const p = resolve(base, ...parts.map(String))
+    if (p !== base && !insideDataDir(p)) return false
+    mkdirSync(p, { recursive: true })
+    return (await shell.openPath(p)) === ''
   })
   ipcMain.handle('system:installFfmpeg', async () => {
     // User-initiated from the first-run wizard: winget per-user install of the shared FFmpeg build.

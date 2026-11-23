@@ -54,6 +54,10 @@ First release.
   continuing joins, mixable with a soundtrack) and a seed locked for every segment. Segments up to 60 s: longer
   than the longest single generation (5–30 s, default 10 s) they're made in parts that carry on from each other and
   joined into one clip.
+- Characters for videos, shared by every video: a name, a look description and a reference picture. `@Name` in a
+  segment's prompt adds the description; a shot's starting picture can be made with Qwen Image 2.1 in ComfyUI from a
+  description, with the named characters drawn from their pictures.
+- Open a project's or a video's folder on disk, or the folder holding all of them, from their pages.
 - Eject speech models from the status bar or Settings to free GPU memory, and automatically after an idle timeout.
 
 ### Performance and robustness

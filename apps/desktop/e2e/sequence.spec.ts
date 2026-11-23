@@ -6,15 +6,15 @@ interface SeqView {
   name: string
   image_url: string | null
   settings: { sound: string; seed_lock: boolean; fade_in_s: number }
-  segments: { prompt: string; duration_s: number; state: string; start_url: string | null; start: string; transition: string; image_url: string | null }[]
+  segments: { prompt: string; duration_s: number; state: string; start_url: string | null; start: string; transition: string; image_url: string | null; picture_prompt: string }[]
 }
 
 // 1×1 PNG: the start image only has to be a readable picture here
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 
 // Videos: create a sequence, add a start image, write two segment prompts (saved without leaving the field
-// first), add a new shot with its own image and a transition, set the sound, seed and fade, and see that
-// generating waits for ComfyUI.
+// first), add a new shot with its own image and a transition, add a character and name it in prompts, set the
+// sound, seed and fade, and see that generating and making pictures wait for ComfyUI.
 test('video sequence editor', async () => {
   const { app, page } = await launch()
   await expect(page.getByText('Backend connected')).toBeVisible({ timeout: 90_000 })
@@ -71,6 +71,29 @@ test('video sequence editor', async () => {
   await expect(shot.getByRole('img', { name: 'Segment 3 image' })).toBeVisible()
   await expect(shot.getByText('Starts from its own image (a new shot)')).toBeVisible()
 
+  // characters: shared by every video, named with @ in prompts; a shot's picture is made by Qwen Image in ComfyUI
+  await page.getByLabel('New character name').fill('Mara')
+  await page.getByRole('button', { name: 'Add a character' }).click()
+  const mara = page.getByRole('group', { name: 'Character Mara' })
+  await expect(mara).toBeVisible()
+  await mara.getByLabel('Description of Mara').fill('short red hair')
+  await mara.getByLabel('Description of Mara').blur()
+  await mara.locator('input[type=file]').setInputFiles({ name: 'mara.png', mimeType: 'image/png', buffer: PNG })
+  await expect(mara.getByRole('img', { name: 'Mara' })).toBeVisible()
+  await shot.getByLabel('Describe the picture for segment 3').fill('@Mara and @Bob on the quay')
+  await expect(shot.getByText('Drawn from their pictures: Mara')).toBeVisible()
+  await expect(shot.getByText(/@Bob isn't a character/)).toBeVisible()
+  await expect(shot.getByRole('button', { name: 'Make a new picture' })).toBeDisabled() // ComfyUI is down
+  await shot.getByLabel('Describe the picture for segment 3').blur()
+  await page.getByLabel('Prompt for segment 1').fill('@mara waves from the rocks')
+  await expect(page.getByRole('region', { name: 'Segment 1' }).getByText('Characters: Mara')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Segment 2' }).getByLabel('Describe the picture for segment 2')).toHaveCount(0) // continues: no picture
+  await expect
+    .poll(async () => (await apiCall<SeqView>(page, 'GET', `/sequences/${sid}`)).segments[2]!.picture_prompt)
+    .toBe('@Mara and @Bob on the quay')
+  const cast = await apiCall<{ id: string; name: string; description: string; image_url: string | null }[]>(page, 'GET', '/characters')
+  expect(cast.map((c) => [c.name, c.description, Boolean(c.image_url)])).toEqual([['Mara', 'short red hair', true]])
+
   await page.getByLabel('Sound', { exact: true }).selectOption('generate')
   await page.getByLabel('Same seed for every segment').click() // controlled: flips when the server answers
   await expect(page.getByLabel('Same seed for every segment')).toBeChecked()
@@ -88,5 +111,6 @@ test('video sequence editor', async () => {
   await expect(page.getByText('E2E Lighthouse')).toBeVisible()
   await expect(page.getByText('0/3 segments')).toBeVisible()
   await apiCall(page, 'DELETE', `/sequences/${sid}`)
+  for (const c of cast) await apiCall(page, 'DELETE', `/characters/${c.id}`)
   await app.close()
 })

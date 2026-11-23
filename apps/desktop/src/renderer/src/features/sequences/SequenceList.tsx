@@ -27,6 +27,9 @@ export default function SequenceList() {
             <h1 className="text-lg font-semibold">Videos</h1>
             <div className="text-sm text-muted">Start from a picture and prompt the video one segment at a time; each segment carries on from the last frame of the one before.</div>
           </div>
+          <Button variant="ghost" icon={<Icon.Folder size={14} />} title="Each video is a folder in here, named by its ID; stitched videos are in its exports folder" onClick={() => void window.podsmith.openFolder(['sequences'])}>
+            Open videos folder
+          </Button>
           <Button variant="primary" icon={<Icon.Plus size={14} />} onClick={() => setOpen(true)}>
             New video
           </Button>

@@ -43,6 +43,18 @@ export interface Segment {
   last_url: string | null
   take_id: string | null
   takes: SegmentTake[]
+  /** what the shot's starting picture shows, for making it with Qwen Image (shot starts only) */
+  picture_prompt: string
+  /** the job making that picture, while one is queued or running */
+  picture_job: { id: string; status: string } | null
+}
+
+/** shared by every video; named as @Name in prompts */
+export interface Character {
+  id: string
+  name: string
+  description: string
+  image_url: string | null
 }
 
 export interface SequenceJob {
@@ -90,6 +102,7 @@ export interface SequenceView {
   jobs: SequenceJob[]
   exports: SequenceExport[]
   comfy_url: string
+  characters: Character[]
 }
 
 export interface StitchResult {
@@ -120,3 +133,22 @@ export const TRANSITION_OPTIONS: { value: Transition; label: string }[] = [
   { value: 'slideleft', label: 'Slide' },
   { value: 'circleopen', label: 'Circle open' }
 ]
+
+/** mirrors podsmith.video.characters: the characters ``text`` names as @Name (longest name first, any case), and
+ * the @words that aren't a character */
+export function mentions(text: string, cast: Character[]): { named: Character[]; unknown: string[] } {
+  const named: Character[] = []
+  const unknown: string[] = []
+  const names = [...cast].sort((a, b) => b.name.length - a.name.length)
+  const re = /@([\p{L}\p{N}_]+)/gu
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    const rest = text.slice(m.index + 1)
+    const c = names.find((n) => rest.toLowerCase().startsWith(n.name.toLowerCase()) && !/^[\p{L}\p{N}_']/u.test(rest.slice(n.name.length)))
+    if (c) {
+      if (!named.includes(c)) named.push(c)
+      re.lastIndex = m.index + 1 + c.name.length
+    } else if (!unknown.includes(m[1])) unknown.push(m[1])
+  }
+  return { named, unknown }
+}

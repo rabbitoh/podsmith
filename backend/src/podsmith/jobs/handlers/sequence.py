@@ -20,3 +20,15 @@ def sequence_render(ctx: JobContext) -> dict[str, Any]:
         res = sq.generate(sid, list(ctx.payload.get("segment_ids") or []), s.cfg.data_dir, rc)
     ctx.progress(1.0, "Segments ready")
     return res
+
+
+@handler("sequence_picture")
+def sequence_picture(ctx: JobContext) -> dict[str, Any]:
+    """Make a shot's starting picture with Qwen Image (see podsmith.video.sequence.make_picture)."""
+    s = ctx.services
+    with s.gpu.exclusive():
+        s.gpu.eject()
+        ctx.progress(0.1, "Making the picture…")
+        res = sq.make_picture(ctx.payload["sequence_id"], ctx.payload["segment_id"], s.cfg.data_dir, ctx.check_cancelled)
+    ctx.progress(1.0, "Picture ready")
+    return res

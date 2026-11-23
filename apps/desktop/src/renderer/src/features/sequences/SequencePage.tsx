@@ -7,8 +7,9 @@ import { Icon } from '../../components/icons'
 import { Badge, Button, ConfirmDialog, ErrorBox, Field, IconButton, Input, Progress, Section, Select, Spinner, Textarea } from '../../components/ui'
 import { toast, useUi } from '../../stores/ui'
 import { ComfyPanel, useComfyStatus } from '../video/ComfyPanel'
-import { TRANSITION_OPTIONS } from './types'
-import type { Segment, SequenceView, SoundtrackMix, StitchResult } from './types'
+import { Characters } from './Characters'
+import { TRANSITION_OPTIONS, mentions } from './types'
+import type { Character, Segment, SequenceView, SoundtrackMix, StitchResult } from './types'
 
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp'
 const AUDIO_ACCEPT = '.wav,.mp3,.flac,.m4a,.aac,.ogg,.opus'
@@ -47,7 +48,7 @@ export default function SequencePage({ id }: { id: string }) {
   const view = useQuery({
     queryKey: key,
     queryFn: () => api.get<SequenceView>(`/sequences/${id}`),
-    refetchInterval: (q) => (q.state.data?.jobs.length ? 1500 : false)
+    refetchInterval: (q) => (q.state.data?.jobs.length || q.state.data?.segments.some((s) => s.picture_job) ? 1500 : false)
   })
   const comfy = useComfyStatus(view.data?.comfy_url)
   const flushers = useRef(new Map<string, Flush>())
@@ -82,20 +83,20 @@ export default function SequencePage({ id }: { id: string }) {
     }
   }
 
-  // when a render ends, say so if it failed before reaching a segment (e.g. ComfyUI not running)
-  const jobs = view.data?.jobs
+  // when a render or a picture ends, say so if it failed (e.g. ComfyUI not running)
+  const jobIds = view.data ? [...view.data.jobs.map((j) => j.id), ...view.data.segments.flatMap((s) => (s.picture_job ? [s.picture_job.id] : []))].join(',') : null
   useEffect(() => {
-    if (!jobs) return
-    const now = jobs.map((j) => j.id)
+    if (jobIds === null) return
+    const now = jobIds ? jobIds.split(',') : []
     const ended = watched.current.filter((j) => !now.includes(j))
     watched.current = now
     for (const jid of ended) {
       void api.get<Job>(`/jobs/${jid}`).then((j) => {
-        if (j.status === 'failed') toast.error('Generation stopped', jobError(j))
+        if (j.status === 'failed') toast.error(j.type === 'sequence_picture' ? 'The picture was not made' : 'Generation stopped', jobError(j))
       })
     }
     if (ended.length) void qc.invalidateQueries({ queryKey: ['sequences'] })
-  }, [jobs, qc])
+  }, [jobIds, qc])
 
   if (view.isLoading || !view.data) {
     return <div className="p-6">{view.isError ? <ErrorBox title="Could not load this video" message={errorMessage(view.error)} /> : <Spinner />}</div>
@@ -141,6 +142,9 @@ export default function SequencePage({ id }: { id: string }) {
             }
           }}
         />
+        <IconButton label="Open this video's folder" title="Its pictures, segment clips and stitched videos (in exports)" onClick={() => void window.podsmith.openFolder(['sequences', id])}>
+          <Icon.Folder size={15} />
+        </IconButton>
         <div className="flex-1" />
         <span className="text-sm text-muted">
           {segs.length} segment{segs.length === 1 ? '' : 's'} · {fmtLen(v.total_s)}
@@ -159,6 +163,7 @@ export default function SequencePage({ id }: { id: string }) {
           <div className="flex flex-col gap-4">
             <StartImage view={v} onView={set} />
             <LookAndSound view={v} onSave={(patch, what) => void call(() => api.put<SequenceView>(`/sequences/${id}`, patch), what)} />
+            <Characters cast={v.characters} onChanged={() => void view.refetch()} />
 
             {segs.map((s) => (
               <SegmentCard
@@ -166,6 +171,7 @@ export default function SequencePage({ id }: { id: string }) {
                 sid={id}
                 seg={s}
                 hasImage={Boolean(v.image_url)}
+                cast={v.characters}
                 size={v.settings.size}
                 seedLocked={v.settings.seed_lock}
                 canGenerate={comfyOk}
@@ -527,6 +533,7 @@ function SegmentCard({
   sid,
   seg,
   hasImage,
+  cast,
   size,
   seedLocked,
   canGenerate,
@@ -537,6 +544,7 @@ function SegmentCard({
   sid: string
   seg: Segment
   hasImage: boolean
+  cast: Character[]
   size: string
   seedLocked: boolean
   canGenerate: boolean
@@ -697,8 +705,10 @@ function SegmentCard({
             Describe the motion and camera, not just the scene; the picture already sets the scene.
             {seg.parts > 1 && ' Each of its parts follows this same prompt, so for action that changes along the way, split it into several segments.'}
           </div>
+          <MentionNote text={draft} cast={cast} pictures={false} />
         </div>
       </div>
+      {(seg.index === 0 || newShot) && <ShotPicture seg={seg} base={base} cast={cast} canMake={canGenerate} onView={onView} />}
       {seg.clip_url && (
         <div className="px-3">
           <video key={seg.clip_url} controls preload="metadata" className="w-full max-h-[360px] rounded-md bg-black" src={fileUrl(seg.clip_url)} poster={fileUrl(seg.start_url ?? undefined)} />
@@ -815,5 +825,84 @@ function ShotImage({ seg, base, aspect, onView }: { seg: Segment; base: string; 
         </button>
       )}
     </>
+  )
+}
+
+/** Which characters a prompt names (and @words that aren't one). With ``pictures``, also which of them have a
+ * picture to go by. */
+function MentionNote({ text, cast, pictures }: { text: string; cast: Character[]; pictures: boolean }) {
+  const { named, unknown } = mentions(text, cast)
+  if (!named.length && !unknown.length) return null
+  const withPicture = named.filter((c) => c.image_url)
+  const without = named.filter((c) => !c.image_url)
+  return (
+    <div className="text-[11px] flex flex-wrap gap-x-3 gap-y-0.5">
+      {named.length > 0 && !pictures && <span className="text-muted">Characters: {named.map((c) => c.name).join(', ')}</span>}
+      {pictures && withPicture.length > 0 && <span className="text-muted">Drawn from their pictures: {withPicture.map((c) => c.name).join(', ')}</span>}
+      {pictures && without.length > 0 && <span className="text-faint">No picture, described in words: {without.map((c) => c.name).join(', ')}</span>}
+      {unknown.length > 0 && (
+        <span className="text-warning">
+          {unknown.map((u) => `@${u}`).join(', ')} {unknown.length === 1 ? "isn't a character" : "aren't characters"} yet; add {unknown.length === 1 ? 'it' : 'them'} under Characters
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** A shot's starting picture made by Qwen Image from a description, with the characters it names drawn from their
+ * pictures. Segment 1's picture is the video's start image. */
+function ShotPicture({ seg, base, cast, canMake, onView }: { seg: Segment; base: string; cast: Character[]; canMake: boolean; onView: (v: SequenceView) => void }) {
+  const [draft, setDraft] = useState(seg.picture_prompt)
+  const [starting, setStarting] = useState(false)
+  const saved = useRef(seg.picture_prompt)
+  useEffect(() => {
+    if (seg.picture_prompt !== saved.current) {
+      saved.current = seg.picture_prompt
+      setDraft(seg.picture_prompt)
+    }
+  }, [seg.picture_prompt])
+  const busy = Boolean(seg.picture_job)
+  const hasPicture = Boolean(seg.index === 0 ? seg.start_url : seg.image_url)
+  const what = seg.index === 0 ? 'start image' : "shot's picture"
+  const make = async (): Promise<void> => {
+    setStarting(true)
+    try {
+      saved.current = draft
+      onView(await api.post<SequenceView>(`${base}/picture`, { picture_prompt: draft }))
+    } catch (e) {
+      toast.error('Could not make the picture', errorMessage(e))
+    } finally {
+      setStarting(false)
+    }
+  }
+  return (
+    <div className="mx-3 mb-1 rounded-md border border-border bg-surface-2 p-2.5 flex flex-col gap-2" aria-label={`Qwen Image, segment ${seg.index + 1}`} role="group">
+      <div className="flex items-center gap-2">
+        <Icon.Sparkle size={13} className="text-accent" />
+        <span className="text-xs font-medium">Make the {what} with Qwen Image</span>
+      </div>
+      <Textarea
+        rows={2}
+        aria-label={`Describe the picture for segment ${seg.index + 1}`}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft === saved.current) return
+          saved.current = draft
+          void api.put<SequenceView>(base, { picture_prompt: draft }).then(onView, (e: unknown) => toast.error('Could not save the picture description', errorMessage(e)))
+        }}
+        placeholder="What the first frame shows, e.g. @Mara and @Joe sit at a café table by the window at dusk, medium shot"
+        className="text-sm"
+      />
+      <MentionNote text={draft} cast={cast} pictures />
+      <div className="flex items-center gap-2">
+        <Button size="sm" icon={<Icon.Sparkle size={12} />} loading={starting || busy} disabled={!canMake || !draft.trim() || busy} onClick={() => void make()}>
+          {busy ? (seg.picture_job?.status === 'running' ? 'Making the picture…' : 'Waiting its turn…') : hasPicture ? 'Make a new picture' : 'Make the picture'}
+        </Button>
+        <span className="text-[11px] text-faint">
+          {hasPicture ? `Replaces the ${what}, so this shot's segments will need generating again.` : 'Name characters with @ to draw them from their pictures.'}
+        </span>
+      </div>
+    </div>
   )
 }
