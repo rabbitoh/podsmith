@@ -166,6 +166,10 @@ def generate(params: dict[str, Any], data_dir: Path, check: Callable[[], None],
     label, unet = qwen.IMAGE_MODELS[params["model"]]
     seed0 = params["seed"] if params["seed"] is not None else random.randint(1, SEED_MAX - MAX_COUNT)
     n = params["count"]
+    # a reference's own seed starts from the noise that made it, and Qwen Image then redraws the reference, overcooked
+    # and ignoring the prompt (seen on real Qwen Image 2.1 and NoctQ V4 edits, 2026-11-27); those seeds are skipped,
+    # and each picture stores the seed it was really made with
+    avoid = {int(r["seed"]) for r in lib if r.get("seed") is not None}
     out = folder(data_dir)
     made: list[str] = []
     c = client or ComfyClient(render.comfy_url())
@@ -181,7 +185,9 @@ def generate(params: dict[str, Any], data_dir: Path, check: Callable[[], None],
             check()
             progress(k / n, f"{label}: picture {k + 1} of {n}…" if n > 1 else f"{label}: making the picture…")
             seed = (seed0 + k) % (SEED_MAX + 1)
-            spec = qwen.PictureSpec(prompt, params["width"], params["height"], seed, names, params["steps"], unet,
+            while seed in avoid:
+                seed = (seed + 7919) % (SEED_MAX + 1)
+            spec =qwen.PictureSpec(prompt, params["width"], params["height"], seed, names, params["steps"], unet,
                                     params["cfg"], params["negative"])
             hist = c.wait(c.queue(qwen.build(spec)), check=check)
             imgs = outputs_of(hist, "qsave", "images")

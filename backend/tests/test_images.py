@@ -91,6 +91,13 @@ def test_references_come_first_then_characters(api: Api, tmp_path: Path, fake: F
     made = api.get("/images")["images"][0]
     assert made["refs"] == [ref["id"]] and made["prompt"] == "@Mara stands in the room from <image1>"
 
+    # a reference's own seed is skipped (Qwen Image redraws the reference, overcooked); the seed used is stored
+    _make(api, seed=50, count=2)
+    ref50 = next(i for i in api.get("/images")["images"] if i["seed"] == 50)
+    _make(api, prompt="the scene from <image1> at night", seed=49, count=3, refs=[ref50["id"]])
+    assert [g["qks"]["inputs"]["seed"] for g in fake.prompts[-3:]] == [49, 50 + 7919, 51]
+    assert sorted(i["seed"] for i in api.get("/images")["images"][:3]) == [49, 51, 50 + 7919]
+
 
 def test_requests_are_checked(api: Api, tmp_path: Path, fake: FakeComfy) -> None:
     bad: list[dict[str, Any]] = [
