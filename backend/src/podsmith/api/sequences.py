@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, File, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from ..audio import ffmpeg
 from ..errors import PodsmithError
@@ -42,20 +43,26 @@ def view(sid: str) -> dict[str, Any]:
         state = ("rendering" if s["id"] == now else "queued" if s["id"] in queued and ln.status != "ready"
                  else ln.status)
         takes = s.get("takes") or []
+        clip = sq.is_clip(s)
+        own = sq.own_clip(s)
         segs.append({
             "id": s["id"], "index": ln.index, "prompt": s.get("prompt") or "", "duration_s": s["duration_s"],
-            "seed": sq.seed_of(seq, s), "seconds": round(sq.keep_frames(s["duration_s"]) / sq.FPS, 3),
-            "parts": len(sq.split_keep(sq.keep_frames(s["duration_s"]), sq.part_frames(seq))),
+            "seed": sq.seed_of(seq, s), "seconds": round(sq.seg_frames(s) / sq.FPS, 3),
+            "parts": 1 if clip else len(sq.split_keep(sq.keep_frames(s["duration_s"]), sq.part_frames(seq))),
+            "source": "clip" if clip else "generate",
+            "own": {"name": own.get("name") or "", "has_sound": bool(own.get("audio"))} if own else None,
             "status": ln.status, "state": state, "error": s.get("error"), "start_url": sq.stamped_url(ln.start),
-            "start": "new" if ln.new_shot else "continue", "image_url": sq.stamped_url(s.get("image_path")),
+            # an own video always joins by a cut or transition, so it counts as a new shot
+            "start": "new" if ln.new_shot or clip else "continue", "image_url": sq.stamped_url(s.get("image_path")),
             "transition": s.get("transition") or "cut", "transition_s": s.get("transition_s") or 1.0,
-            "clip_url": sq.stamped_url(s.get("clip_path")), "last_url": sq.stamped_url(s.get("last_path")),
+            "clip_url": sq.stamped_url(own["clip"] if own else None if clip else s.get("clip_path")),
+            "last_url": sq.stamped_url(own["last"] if own else None if clip else s.get("last_path")),
             "take_id": s.get("take_id"), "picture_prompt": s.get("picture_prompt") or "",
             "picture_job": {"id": pictures[s["id"]]["id"], "status": pictures[s["id"]]["status"]}
             if s["id"] in pictures else None,
             "takes": [{"id": t["id"], "seed": t["seed"], "created_at": t["created_at"], "prompt": t.get("prompt", ""),
                        "current": ln.hash is not None and t["made_hash"] == ln.hash} for t in takes]})
-    todo_s = sum(x["seconds"] for x in segs if x["status"] != "ready")
+    todo_s = sum(x["seconds"] for x in segs if x["status"] != "ready" and x["source"] == "generate")
     sound = seq.get("soundtrack_path")
     return {
         "id": seq["id"], "name": seq["name"], "settings": seq["settings"], "updated_at": seq["updated_at"],
@@ -64,6 +71,7 @@ def view(sid: str) -> dict[str, Any]:
         "soundtrack": {"name": _sound_name(sound), "url": sq.stamped_url(sound)}
         if sound and Path(sound).exists() else None,
         "segments": segs,
+        "own_sound": any(x["own"] and x["own"]["has_sound"] for x in segs),
         "total_s": round(sq.timeline_frames(links) / sq.FPS, 3),
         "estimated_s": round(todo_s * render.sec_per_s()),
         "jobs": [{"id": j["id"], "status": j["status"], "progress": j.get("progress") or 0, "message": j.get("message"),
@@ -185,9 +193,11 @@ def delete_soundtrack(sid: str) -> dict[str, Any]:
 @router.post("/sequences/{sid}/segments")
 def add_segment(sid: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     sq.get(sid)
-    sq.add_segment(sid, body.get("after_id"), str(body.get("prompt") or ""),
-                   float(body["duration_s"]) if body.get("duration_s") is not None else None,
-                   start=body.get("start") or "continue", transition=body.get("transition") or "cut")
+    seg_id = sq.add_segment(sid, body.get("after_id"), str(body.get("prompt") or ""),
+                            float(body["duration_s"]) if body.get("duration_s") is not None else None,
+                            start=body.get("start") or "continue", transition=body.get("transition") or "cut")
+    if body.get("source"):  # "clip": a segment for your own video
+        sq.update_segment(seg_id, {"source": body["source"]})
     return view(sid)
 
 
@@ -223,6 +233,29 @@ def delete_segment_image(sid: str, seg_id: str) -> dict[str, Any]:
     return view(sid)
 
 
+@router.post("/sequences/{sid}/segments/{seg_id}/clip")
+async def upload_segment_clip(sid: str, seg_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    """Use your own video for this segment, fitted to the video's size and frame rate (its sound is kept)."""
+    _own(sid, seg_id)
+    if sq.rendering_now(sid) == seg_id:
+        raise PodsmithError("BUSY", "That segment is being generated; stop the render first", 409)
+    seq = sq.get(sid)
+    folder = sq.root(services().cfg.data_dir, sid, "segments", seg_id)
+    raw = await _save_upload(file, folder, "clip", sq.CLIP_EXT, "The video")
+    try:  # FFmpeg work: off the event loop
+        await run_in_threadpool(sq.set_own_clip, seg_id, raw, file.filename or raw.name, seq["settings"]["size"])
+    finally:
+        raw.unlink(missing_ok=True)  # set_own_clip moves it; this only cleans up when it failed first
+    return view(sid)
+
+
+@router.delete("/sequences/{sid}/segments/{seg_id}/clip")
+def delete_segment_clip(sid: str, seg_id: str) -> dict[str, Any]:
+    _own(sid, seg_id)
+    sq.clear_own_clip(seg_id)
+    return view(sid)
+
+
 @router.post("/sequences/{sid}/segments/{seg_id}/takes/{take_id}/select")
 def select_take(sid: str, seg_id: str, take_id: str) -> dict[str, Any]:
     _own(sid, seg_id)
@@ -252,6 +285,7 @@ def start_render(sid: str, body: dict[str, Any] = Body(default={})) -> dict[str,
         ids = sq.needed_for(seq, list(ids))
     else:
         ids = [ln.seg["id"] for ln in sq.chain(seq) if ln.status != "ready"]
+    ids = [i for i in ids if not sq.is_clip(sq.get_segment(i))]  # own videos aren't generated
     if not ids:
         return {"job_id": None, "nothing_to_do": True, **view(sid)}
     empty = [str(ln.index + 1) for ln in sq.chain(seq) if ln.seg["id"] in ids and not sq.full_prompt(seq, ln.seg)]

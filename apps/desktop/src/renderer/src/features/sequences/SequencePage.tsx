@@ -13,15 +13,16 @@ import type { Character, Segment, SequenceView, SoundtrackMix, StitchResult } fr
 
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp'
 const AUDIO_ACCEPT = '.wav,.mp3,.flac,.m4a,.aac,.ogg,.opus'
+const VIDEO_ACCEPT = '.mp4,.mov,.mkv,.webm,.avi,.m4v' // mirrors podsmith.video.sequence.CLIP_EXT
 const LENGTHS = [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60]
 const PART_LENGTHS = [5, 8, 10, 15, 20, 25, 30]
 const FADES = [0, 0.5, 1, 2, 3]
 const TRANSITION_LENGTHS = [0.25, 0.5, 1, 1.5, 2, 3]
 const MIX_OPTIONS: { value: SoundtrackMix; label: string }[] = [
-  { value: 'quiet', label: 'Quietly under the LTX sound (30%)' },
-  { value: 'half', label: 'Under the LTX sound (50%)' },
-  { value: 'full', label: 'At full volume with the LTX sound' },
-  { value: 'replace', label: 'Instead of the LTX sound' }
+  { value: 'quiet', label: 'Quietly under the segments’ sound (30%)' },
+  { value: 'half', label: 'Under the segments’ sound (50%)' },
+  { value: 'full', label: 'At full volume with the segments’ sound' },
+  { value: 'replace', label: 'Instead of the segments’ sound' }
 ]
 type Flush = () => Promise<void>
 
@@ -104,7 +105,8 @@ export default function SequencePage({ id }: { id: string }) {
   const v = view.data
   const segs = v.segments
   const active = v.jobs.find((j) => j.status === 'running') ?? v.jobs[0]
-  const todo = segs.filter((s) => s.status !== 'ready')
+  const todo = segs.filter((s) => s.status !== 'ready' && s.source === 'generate')
+  const needVideo = segs.filter((s) => s.source === 'clip' && !s.own).map((s) => s.index + 1)
   const generatedAll = segs.length > 0 && segs.every((s) => s.status === 'ready' || s.status === 'stale')
   const stale = segs.filter((s) => s.status === 'stale').map((s) => s.index + 1)
   const anyClips = segs.some((s) => s.clip_url)
@@ -180,7 +182,7 @@ export default function SequencePage({ id }: { id: string }) {
                 onGenerate={(newSeed) => generate({ segment_ids: [s.id], new_seed: newSeed })}
               />
             ))}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <Button
                 size="lg"
                 icon={<Icon.Plus size={15} />}
@@ -201,9 +203,19 @@ export default function SequencePage({ id }: { id: string }) {
               >
                 Add a new shot
               </Button>
+              <Button
+                size="lg"
+                icon={<Icon.Upload size={15} />}
+                onClick={async () => {
+                  await flushAll()
+                  await call(() => api.post<SequenceView>(`/sequences/${id}/segments`, { start: 'new', transition: 'cut', source: 'clip' }), 'Could not add a segment')
+                }}
+              >
+                Add my video
+              </Button>
             </div>
             <div className="text-xs text-faint -mt-2 text-center">
-              Continuing picks up from the last frames of segment {segs.length || 1}. A new shot starts from a new image (or its prompt alone), with a cut or transition from the one before.
+              Continuing picks up from the last frames of segment {segs.length || 1}. A new shot starts from a new image (or its prompt alone), with a cut or transition from the one before. Your own video is stitched in as it is.
             </div>
           </div>
 
@@ -285,7 +297,11 @@ export default function SequencePage({ id }: { id: string }) {
                 <Button variant={generatedAll && !active ? 'primary' : 'secondary'} icon={<Icon.Layers size={14} />} loading={stitching} disabled={!generatedAll} onClick={() => void stitch()}>
                   Stitch into one video
                 </Button>
-                {!generatedAll && <div className="text-xs text-faint">Available once every segment has been generated.</div>}
+                {!generatedAll && (
+                  <div className="text-xs text-faint">
+                    Available once every segment has its video{needVideo.length ? ` (add yours to segment ${needVideo.join(', ')})` : ''}.
+                  </div>
+                )}
                 {stitched && (
                   <div className="flex flex-col gap-1.5">
                     <video key={stitched.url} controls className="w-full rounded-md bg-black" src={fileUrl(stitched.url)} />
@@ -427,7 +443,7 @@ function Soundtrack({ view, onView, onSave }: { view: SequenceView; onView: (v: 
               </IconButton>
             </div>
             <audio controls className="w-full h-8" src={fileUrl(view.soundtrack.url)} />
-            {view.settings.sound === 'generate' && (
+            {(view.settings.sound === 'generate' || view.own_sound) && (
               <Select ariaLabel="Soundtrack mix" className="h-8 text-xs" value={view.settings.soundtrack_mix} options={MIX_OPTIONS} onChange={(x) => onSave({ soundtrack_mix: x }, 'Could not save the mix')} />
             )}
           </>
@@ -438,7 +454,12 @@ function Soundtrack({ view, onView, onSave }: { view: SequenceView; onView: (v: 
         )}
         <div className="text-xs text-faint">
           Optional. Laid under the stitched video and cut or padded with silence to fit.{' '}
-          {view.settings.sound === 'generate' ? 'Choose how it sits with the sound LTX makes.' : 'Without it the video is silent.'} A Podsmith episode export works well here.
+          {view.settings.sound === 'generate'
+            ? 'Choose how it sits with the sound LTX makes.'
+            : view.own_sound
+              ? 'Choose how it sits with your videos’ sound.'
+              : 'Without it the video is silent.'}{' '}
+          A Podsmith episode export works well here.
         </div>
       </div>
     </Section>
@@ -465,7 +486,7 @@ function LookAndSound({ view, onSave }: { view: SequenceView; onSave: (patch: Re
             hint={
               st.sound === 'generate'
                 ? 'LTX makes sound to match each segment: ambience, effects, voices. Describe it in the prompt, e.g. “waves crash, gulls cry”.'
-                : 'The picture moves freely with no sound of its own. Add a soundtrack below if you like.'
+                : 'The picture moves freely with no sound of its own. Add a soundtrack below if you like. Your own videos keep their sound either way.'
             }
           >
             <Select
@@ -581,7 +602,7 @@ function SegmentCard({
   }, [seg.id, flush, register])
 
   const busy = seg.state === 'queued' || seg.state === 'rendering'
-  const badge = STATE_BADGE[seg.state]
+  const badge = seg.source === 'clip' && !seg.own ? { label: 'No video yet', tone: 'neutral' as const, title: undefined } : STATE_BADGE[seg.state]
   const takeIdx = seg.takes.findIndex((t) => t.id === seg.take_id)
   const lengths = LENGTHS.includes(seg.duration_s) ? LENGTHS : [...LENGTHS, seg.duration_s].sort((a, b) => a - b)
   const save = (patch: Record<string, unknown>, what: string): void => {
@@ -604,6 +625,10 @@ function SegmentCard({
       setStarting(false)
     }
   }
+  const own = seg.source === 'clip'
+  const doomed = [seg.own ? 'its copy of your video' : '', seg.takes.length ? (seg.takes.length === 1 ? 'its generated clip' : `its ${seg.takes.length} takes`) : '']
+    .filter(Boolean)
+    .join(' and ')
   const newShot = seg.index > 0 && seg.start === 'new'
   const from =
     seg.index === 0
@@ -625,37 +650,56 @@ function SegmentCard({
           {seg.state === 'rendering' && <Spinner size={10} />} {badge.label}
         </Badge>
         <div className="flex-1" />
-        {seg.parts > 1 && (
-          <span className="text-[11px] text-faint" title={`Longer than the longest single generation (Look & sound), so it's made in ${seg.parts} parts, each carrying on from the one before, and joined into one clip.`}>
-            {seg.parts} parts
-          </span>
-        )}
         <Select
-          ariaLabel={`Length of segment ${seg.index + 1}`}
-          className="h-7 text-xs w-[92px]"
-          value={String(seg.duration_s)}
-          onChange={(x) => save({ duration_s: Number(x) }, 'Could not change the length')}
-          options={lengths.map((n) => ({ value: String(n), label: `${n} s` }))}
+          ariaLabel={`Source of segment ${seg.index + 1}`}
+          className="h-7 text-xs w-[124px]"
+          value={seg.source}
+          disabled={busy}
+          options={[
+            { value: 'generate', label: 'Generate' },
+            { value: 'clip', label: 'My video' }
+          ]}
+          onChange={(x) => save({ source: x }, 'Could not switch')}
         />
-        <IconButton label={`Delete segment ${seg.index + 1}`} disabled={seg.state === 'rendering'} onClick={() => (seg.takes.length ? setConfirmDelete(true) : remove())}>
+        {own ? (
+          seg.own && <span className="text-xs text-muted w-[60px] text-right">{fmtLen(seg.seconds)}</span>
+        ) : (
+          <>
+            {seg.parts > 1 && (
+              <span className="text-[11px] text-faint" title={`Longer than the longest single generation (Look & sound), so it's made in ${seg.parts} parts, each carrying on from the one before, and joined into one clip.`}>
+                {seg.parts} parts
+              </span>
+            )}
+            <Select
+              ariaLabel={`Length of segment ${seg.index + 1}`}
+              className="h-7 text-xs w-[92px]"
+              value={String(seg.duration_s)}
+              onChange={(x) => save({ duration_s: Number(x) }, 'Could not change the length')}
+              options={lengths.map((n) => ({ value: String(n), label: `${n} s` }))}
+            />
+          </>
+        )}
+        <IconButton label={`Delete segment ${seg.index + 1}`} disabled={seg.state === 'rendering'} onClick={() => (seg.takes.length || seg.own ? setConfirmDelete(true) : remove())}>
           <Icon.Trash size={13} />
         </IconButton>
       </div>
       {seg.index > 0 && (
         <div className="flex flex-wrap items-center gap-2 px-3 pt-3 text-xs">
-          <Select
-            ariaLabel={`How segment ${seg.index + 1} starts`}
-            className="h-7 text-xs w-[240px]"
-            value={seg.start}
-            options={[
-              { value: 'continue', label: `Continue from segment ${seg.index}` },
-              { value: 'new', label: 'New shot (new image)' }
-            ]}
-            onChange={(x) => save({ start: x }, 'Could not change how it starts')}
-          />
+          {!own && (
+            <Select
+              ariaLabel={`How segment ${seg.index + 1} starts`}
+              className="h-7 text-xs w-[240px]"
+              value={seg.start}
+              options={[
+                { value: 'continue', label: `Continue from segment ${seg.index}` },
+                { value: 'new', label: 'New shot (new image)' }
+              ]}
+              onChange={(x) => save({ start: x }, 'Could not change how it starts')}
+            />
+          )}
           {newShot && (
             <>
-              <span className="text-muted ml-2">Transition in</span>
+              <span className={own ? 'text-muted' : 'text-muted ml-2'}>Transition in</span>
               <Select
                 ariaLabel={`Transition into segment ${seg.index + 1}`}
                 className="h-7 text-xs w-[170px]"
@@ -676,6 +720,10 @@ function SegmentCard({
           )}
         </div>
       )}
+      {own ? (
+        <OwnVideo seg={seg} base={base} onView={onView} />
+      ) : (
+      <>
       <div className="p-3 grid grid-cols-[176px_1fr] gap-3">
         <div className="flex flex-col gap-1">
           {newShot ? (
@@ -709,12 +757,21 @@ function SegmentCard({
         </div>
       </div>
       {(seg.index === 0 || newShot) && <ShotPicture seg={seg} base={base} cast={cast} canMake={canGenerate} onView={onView} />}
+      </>
+      )}
       {seg.clip_url && (
         <div className="px-3">
           <video key={seg.clip_url} controls preload="metadata" className="w-full max-h-[360px] rounded-md bg-black" src={fileUrl(seg.clip_url)} poster={fileUrl(seg.start_url ?? undefined)} />
         </div>
       )}
       {seg.error && seg.state !== 'rendering' && seg.state !== 'queued' && <div className="px-3 pt-2 text-xs text-danger">{seg.error}</div>}
+      {own ? (
+        <div className="p-3 text-[11px] text-faint">
+          {seg.own
+            ? `Stitched in as it is${seg.own.has_sound ? ', with its sound' : ''}.${seg.index > 0 ? ' It joins the segment before by the transition above.' : ''} A segment after it can continue from its last frame.`
+            : 'Add your video to use it here.'}
+        </div>
+      ) : (
       <div className="flex items-center gap-2 p-3">
         {busy ? (
           <span className="text-xs text-muted flex items-center gap-1.5">
@@ -768,11 +825,16 @@ function SegmentCard({
           {seedLocked ? ' (locked)' : ''}
         </span>
       </div>
+      )}
       <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
         title={`Delete segment ${seg.index + 1}?`}
-        message={<>Its {seg.takes.length === 1 ? 'generated clip' : `${seg.takes.length} takes`} will be deleted. The segment after it will start from the one before instead, so it will need generating again.</>}
+        message={
+          <>
+            {doomed.charAt(0).toUpperCase() + doomed.slice(1)} will be deleted (your original file is not touched). The segment after it will start from the one before instead, so it may need generating again.
+          </>
+        }
         onConfirm={remove}
       />
     </section>
@@ -825,6 +887,73 @@ function ShotImage({ seg, base, aspect, onView }: { seg: Segment; base: string; 
         </button>
       )}
     </>
+  )
+}
+
+/** Your own video for a segment: drop or choose one (it's fitted to the video's size and frame rate), replace or
+ * remove it. */
+function OwnVideo({ seg, base, onView }: { seg: Segment; base: string; onView: (v: SequenceView) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const { busy, upload } = useUpload(onView, 'video')
+  const path = `${base}/clip`
+  const choose = (): void => input.current?.click()
+  return (
+    <div className="p-3 flex flex-col gap-2">
+      {seg.own ? (
+        <div className="flex items-center gap-2 text-sm min-w-0">
+          <Icon.Film size={14} />
+          <span className="flex-1 truncate" title={seg.own.name}>
+            {seg.own.name}
+          </span>
+          <span className="text-xs text-muted shrink-0">
+            {fmtLen(seg.seconds)} · {seg.own.has_sound ? 'with sound' : 'no sound'}
+          </span>
+          <Button size="sm" variant="ghost" loading={busy} onClick={choose}>
+            Replace
+          </Button>
+          <IconButton label={`Remove the video from segment ${seg.index + 1}`} disabled={busy} onClick={() => void api.del<SequenceView>(path).then(onView, (e: unknown) => toast.error('Could not remove', errorMessage(e)))}>
+            <Icon.Trash size={13} />
+          </IconButton>
+        </div>
+      ) : (
+        <button
+          className="h-32 rounded-md border border-dashed border-border hover:border-accent flex items-center justify-center bg-surface-2 text-xs text-muted"
+          aria-label={`Add your video to segment ${seg.index + 1}`}
+          disabled={busy}
+          onClick={choose}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            const f = e.dataTransfer.files[0]
+            if (f) void upload(path, f)
+          }}
+        >
+          {busy ? (
+            <span className="flex items-center gap-2">
+              <Spinner size={14} /> Fitting your video…
+            </span>
+          ) : (
+            <span className="flex flex-col items-center gap-1">
+              <Icon.Upload size={18} />
+              Drop or choose a video (MP4, MOV, MKV, WebM)
+            </span>
+          )}
+        </button>
+      )}
+      <input
+        ref={input}
+        type="file"
+        accept={VIDEO_ACCEPT}
+        className="hidden"
+        aria-label={`Video file for segment ${seg.index + 1}`}
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) void upload(path, f)
+          e.target.value = ''
+        }}
+      />
+      <div className="text-[11px] text-faint">Fitted to the video&apos;s size (cropped to fill) and 24 frames a second. Your file is copied, never changed; a different video size fits it again when you stitch.</div>
+    </div>
   )
 }
 

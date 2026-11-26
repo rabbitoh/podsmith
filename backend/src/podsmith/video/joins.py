@@ -1,5 +1,5 @@
 """Joining video-sequence clips: the picture (stream-copied, or re-encoded when there are transitions or fades) and
-the sound (LTX's generated sound for each clip, a soundtrack, or both).
+the sound (each clip's own: LTX's generated sound or an uploaded video's; a soundtrack; or both).
 
 Join kinds, for the clip that follows:
 * ``continue``: the clip carries on the same shot. Its sound was generated from ``skip`` frames *before* the clip
@@ -46,10 +46,12 @@ def _s(frames: float) -> str:
     return f"{frames / FPS:.6f}"
 
 
-def picture(pieces: list[Piece], out: Path, work: Path, fade_in_s: float = 0.0, fade_out_s: float = 0.0) -> Path:
-    """The joined picture, no sound. Without transitions or fades the clips are stream-copied (no quality loss)."""
+def picture(pieces: list[Piece], out: Path, work: Path, fade_in_s: float = 0.0, fade_out_s: float = 0.0,
+            reencode: bool = False) -> Path:
+    """The joined picture, no sound. Without transitions or fades the clips are stream-copied (no quality loss),
+    unless ``reencode`` (clips from different encoders can't be stream-copied into one file)."""
     transitions = any(p.join not in ("continue", "cut") and p.overlap > 0 for p in pieces[1:])
-    if not transitions and fade_in_s <= 0 and fade_out_s <= 0:
+    if not transitions and fade_in_s <= 0 and fade_out_s <= 0 and not reencode:
         lst = work / "concat.txt"
         # absolute forward-slash paths (the concat demuxer treats backslashes as escapes); quotes escaped the shell way
         entries = (str(p.clip.resolve().as_posix()).replace("'", "'\\''") for p in pieces)

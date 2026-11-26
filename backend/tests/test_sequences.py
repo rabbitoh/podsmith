@@ -331,6 +331,108 @@ def test_new_shot_from_an_image_with_a_transition(api: Api, tmp_path: Path, fake
     assert api.raw("PUT", f"/sequences/{sid}/segments/{seg2['id']}", json={"transition": "spin"}).status_code == 422
 
 
+def _clip(path: Path, seconds: float = 2.0, size: str = "640x360", rate: int = 30, tone: int | None = 700) -> bytes:
+    """A test video of your own: a different size and frame rate from the sequence, with a tone (or no sound)."""
+    args = ["-f", "lavfi", "-i", f"testsrc=size={size}:rate={rate}:duration={seconds}"]
+    if tone:
+        args += ["-f", "lavfi", "-i", f"sine=frequency={tone}:duration={seconds}", "-c:a", "aac"]
+    ffmpeg.run([*args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest", str(path)])
+    return path.read_bytes()
+
+
+def _upload_clip(api: Api, sid: str, seg_id: str, name: str, data: bytes) -> httpx.Response:
+    return api.raw("POST", f"/sequences/{sid}/segments/{seg_id}/clip", files=[("file", (name, data, "video/mp4"))])
+
+
+def test_own_video_in_a_segment(api: Api, tmp_path: Path, fake: FakeComfy) -> None:
+    v = api.post("/sequences", {"name": "Mixed", "size": "768x768"})
+    sid, s1 = v["id"], v["segments"][0]["id"]
+    api.put(f"/sequences/{sid}/segments/{s1}", {"prompt": "a lighthouse at dusk", "duration_s": 2})
+    s2 = api.post(f"/sequences/{sid}/segments", {"transition": "fade"})["segments"][1]["id"]
+    v = api.put(f"/sequences/{sid}/segments/{s2}", {"source": "clip"})
+    seg = v["segments"][1]
+    assert seg["source"] == "clip" and seg["state"] == "empty" and seg["own"] is None and seg["start"] == "new"
+
+    # your own video: 2 s at 30 fps, 640x360 -> fitted to 768x768 at 24 fps, all but its last frame in the clip
+    r = _upload_clip(api, sid, s2, "my take.mp4", _clip(tmp_path / "mine.mp4"))
+    assert r.status_code == 200, r.text
+    seg = r.json()["segments"][1]
+    assert seg["state"] == "ready" and seg["own"] == {"name": "my take.mp4", "has_sound": True}
+    assert seg["seconds"] == pytest.approx(47 / 24, abs=0.001) and seg["clip_url"] and seg["last_url"]
+    own = sq.get_segment(s2)["own"]
+    seg2_dir = Path(own["clip"]).parent
+    vid = _video(own["clip"])
+    assert int(vid["nb_frames"]) == 47 and (vid["width"], vid["height"]) == (768, 768)
+    assert abs(_tone(own["clip"], 1.0) - 700) < 20  # its sound, for the player
+    assert r.json()["own_sound"] is True
+    # the crossfade into it overlaps 1 s, at most half of either clip
+    assert r.json()["total_s"] == pytest.approx((48 + 47 - 23) / 24)
+
+    # a generated segment after it continues from your video's last frames; your video is never generated
+    s3 = api.post(f"/sequences/{sid}/segments", {"prompt": "the camera drifts on", "duration_s": 2})["segments"][2]["id"]
+    res = _render(api, sid)
+    assert res == {"rendered": 2, "reused": 0, "segments": 2} and len(fake.prompts) == 2
+    assert "img8" in fake.prompts[1] and "img8" not in fake.prompts[0]
+    v = api.get(f"/sequences/{sid}")
+    assert [s["state"] for s in v["segments"]] == ["ready", "ready", "ready"]
+    assert v["segments"][2]["start_url"] == v["segments"][1]["last_url"]
+    assert api.post(f"/sequences/{sid}/render", {})["nothing_to_do"] is True
+
+    # stitched with a crossfade; the video is silent, but your video's sound is kept
+    out = api.post(f"/sequences/{sid}/stitch")["result"]
+    assert out["frames"] == 48 + 47 - 23 + 48 and int(_video(out["path"])["nb_frames"]) == out["frames"]
+    assert abs(_audio_s(out["path"]) - out["frames"] / 24) < 0.05
+    assert abs(_tone(out["path"], 2.6) - 700) < 20
+
+    # a new video replaces the old one (and its files); without sound the stitch has none
+    old = Path(own["clip"])
+    r = _upload_clip(api, sid, s2, "quiet.mov", _clip(tmp_path / "quiet.mov", seconds=3, tone=None))
+    assert r.status_code == 200, r.text
+    assert r.json()["segments"][1]["own"] == {"name": "quiet.mov", "has_sound": False} and not old.exists()
+    assert r.json()["segments"][2]["state"] == "stale"  # its start frame changed
+    _render(api, sid)
+    out = api.post(f"/sequences/{sid}/stitch")["result"]
+    assert not any(s["codec_type"] == "audio" for s in ffmpeg.probe(Path(out["path"]))["streams"])
+
+    # back to generating: the generated takes are kept; and back to your video again
+    v = api.put(f"/sequences/{sid}/segments/{s2}", {"source": "generate", "prompt": "waves"})
+    assert v["segments"][1]["source"] == "generate" and v["segments"][1]["state"] == "empty"
+    assert v["segments"][2]["state"] == "stale"  # it has a clip, but segment 2 has nothing to continue from now
+    v = api.put(f"/sequences/{sid}/segments/{s2}", {"source": "clip"})
+    assert v["segments"][1]["state"] == "ready" and v["segments"][2]["state"] == "ready"
+
+    # a different video size fits it again from the upload at the next stitch (the generated ones need regenerating)
+    api.put(f"/sequences/{sid}/segments/{s1}", {"source": "clip"})
+    _upload_clip(api, sid, s1, "first.mp4", _clip(tmp_path / "first.mp4"))
+    api.delete(f"/sequences/{sid}/segments/{s3}")
+    api.put(f"/sequences/{sid}", {"size": "1280x704"})
+    out = api.post(f"/sequences/{sid}/stitch")["result"]
+    vid = _video(out["path"])
+    assert (vid["width"], vid["height"]) == (1280, 704)
+    assert all(Path(f).exists() for f in (sq.get_segment(s1)["own"]["source"], sq.get_segment(s2)["own"]["source"]))
+    assert len(list(Path(sq.get_segment(s2)["own"]["clip"]).parent.glob("own-*.mp4"))) == 1  # old fit removed
+
+    # removing it leaves the segment waiting for a video
+    v = api.delete(f"/sequences/{sid}/segments/{s2}/clip")
+    assert v["segments"][1]["state"] == "empty" and v["segments"][1]["own"] is None
+    r = api.raw("POST", f"/sequences/{sid}/stitch")
+    assert r.status_code == 400 and "Add your video to segment 2" in r.text
+    assert next(s for s in api.get("/sequences") if s["id"] == sid)["generated"] == 1
+
+    # not a video / too short / wrong type
+    assert _upload_clip(api, sid, s2, "notes.txt", b"hello").status_code == 400
+    assert _upload_clip(api, sid, s2, "sound.mp4", Path(_wav(tmp_path)).read_bytes()).status_code == 400
+    r = _upload_clip(api, sid, s2, "blink.mp4", _clip(tmp_path / "blink.mp4", seconds=0.3))
+    assert r.status_code == 400 and "too short" in r.text
+    assert list(seg2_dir.iterdir()) == []  # nothing left behind by the failed uploads
+
+
+def _wav(tmp_path: Path) -> Path:
+    p = tmp_path / "tone.m4a"
+    ffmpeg.run(["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "aac", str(p)])
+    return p
+
+
 def test_speed_estimate_ignores_comfyui_cold_start(api: Api) -> None:
     """Real timings (RTX 4080 SUPER, 2026-11-22): 641 s for the first 5 s segment after ComfyUI opened (model load),
     then 111 s and 80 s warm."""

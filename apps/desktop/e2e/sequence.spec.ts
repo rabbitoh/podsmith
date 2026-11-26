@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
 import { apiCall, launch } from './helpers'
 
@@ -10,11 +12,13 @@ interface SeqView {
 }
 
 // 1×1 PNG: the start image only has to be a readable picture here
+// 1 s, 320x180, 24 fps, with a 600 Hz tone: a video of your own for a segment
+const CLIP = readFileSync(join(__dirname, 'fixtures', 'clip.mp4'))
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 
 // Videos: create a sequence, add a start image, write two segment prompts (saved without leaving the field
 // first), add a new shot with its own image and a transition, add a character and name it in prompts, set the
-// sound, seed and fade, and see that generating and making pictures wait for ComfyUI.
+// sound, seed and fade, see that generating and making pictures wait for ComfyUI, and add a video of your own.
 test('video sequence editor', async () => {
   const { app, page } = await launch()
   await expect(page.getByText('Backend connected')).toBeVisible({ timeout: 90_000 })
@@ -107,9 +111,26 @@ test('video sequence editor', async () => {
     })
     .toEqual(['generate', true, 1, 'new', 'fadeblack', true, 'empty'])
 
+  // your own video: a segment stitched in as it is (fitted to the video's size), with its sound
+  await page.getByRole('button', { name: 'Add my video' }).click()
+  const mine = page.getByRole('region', { name: 'Segment 4' })
+  await expect(mine.getByText('No video yet')).toBeVisible()
+  await expect(mine.getByLabel('Source of segment 4')).toHaveValue('clip')
+  await expect(mine.getByLabel('Prompt for segment 4')).toHaveCount(0)
+  await mine.locator('input[type=file]').setInputFiles({ name: 'mine.mp4', mimeType: 'video/mp4', buffer: CLIP })
+  await expect(mine.getByText('mine.mp4')).toBeVisible({ timeout: 30_000 })
+  await expect(mine.getByText(/with sound/)).toBeVisible()
+  await expect(mine.getByText('Ready', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Soundtrack mix')).toHaveCount(0) // no soundtrack yet
+  // switching to Generate keeps the video for later
+  await mine.getByLabel('Source of segment 4').selectOption('generate')
+  await expect(mine.getByLabel('Prompt for segment 4')).toBeVisible()
+  await mine.getByLabel('Source of segment 4').selectOption('clip')
+  await expect(mine.getByText('mine.mp4')).toBeVisible()
+
   await page.getByRole('button', { name: 'Back to videos' }).click()
   await expect(page.getByText('E2E Lighthouse')).toBeVisible()
-  await expect(page.getByText('0/3 segments')).toBeVisible()
+  await expect(page.getByText('1/4 segments')).toBeVisible()
   await apiCall(page, 'DELETE', `/sequences/${sid}`)
   for (const c of cast) await apiCall(page, 'DELETE', `/characters/${c.id}`)
   await app.close()

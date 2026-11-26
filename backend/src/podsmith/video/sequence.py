@@ -18,13 +18,19 @@ Characters (see ``characters``) are named as ``@Name`` in prompts. A shot's star
 or a new shot's image) can be made by Qwen Image from its *picture prompt*, with the named characters' pictures as
 references; it then counts as an uploaded image (its hash is in the input hash like any other).
 
+A segment can use the user's own video instead (source ``clip``): the upload is fitted to the video's size and
+frame rate (cropped to fill, like images) and always joins the segment before by a cut or a transition, never by
+continuing. Its last frame becomes the hand-off frame, so a generated segment after it can continue from it; its
+sound (if any) is kept in the stitched video even when the video's own sound is silent. The original upload is
+kept, so a change of video size fits it again at the next stitch.
+
 A segment's *input hash* covers its prompt (with the sequence style), length, seed, the video size, the sound mode
 and the hash of its start frame. The selected take records the hash it was made from, so regenerating segment N
 (which changes its last frame) shows a continuing N+1 as out of date instead of silently leaving a jump at the join.
 Every take is kept, so an earlier one can be picked again; a render whose input matches an existing take reuses it.
 
 Data lives in ``<data_dir>/sequences/<id>/``: ``image.png``, ``soundtrack.*``,
-``segments/<seg>/{image.png, take-<id>.{mp4,png,flac}}`` and ``exports/``.
+``segments/<seg>/{image.png, take-<id>.{mp4,png,flac}, own-<id>.{mp4,png,flac,source.*}}`` and ``exports/``.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import shutil
 import threading
 import time
@@ -63,6 +70,10 @@ MIN_S, MAX_S = 1.0, 60.0
 # segment), and joined into one clip. Long single runs need more VRAM (30 s is the most we offer in one go).
 MIN_PART_S, MAX_PART_S = 4.0, 30.0
 SEED_MAX = 2**31 - 1
+SOURCES = ("generate", "clip")
+CLIP_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+MIN_CLIP_FRAMES = 12  # half a second: a transition takes up to half a clip, a continuing segment reads its last 8
+MAX_CLIP_S = 30 * 60
 
 _rendering: dict[str, str] = {}  # sequence id -> segment being generated right now (one backend process)
 _rendering_lock = threading.Lock()
@@ -123,7 +134,8 @@ def list_all() -> list[dict[str, Any]]:
     with database.connect() as conn:
         rows = conn.execute("SELECT * FROM sequences ORDER BY updated_at DESC").fetchall()
         counts = {r["sequence_id"]: (r["n"], r["made"]) for r in conn.execute(
-            "SELECT sequence_id, COUNT(*) AS n, SUM(CASE WHEN clip_path IS NOT NULL THEN 1 ELSE 0 END) AS made "
+            "SELECT sequence_id, COUNT(*) AS n, SUM(CASE WHEN (source='clip' AND own_json IS NOT NULL) OR "
+            "(source<>'clip' AND clip_path IS NOT NULL) THEN 1 ELSE 0 END) AS made "
             "FROM sequence_segments GROUP BY sequence_id").fetchall()}
     out = []
     for r in rows:
@@ -264,6 +276,10 @@ def update_segment(seg_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         vals["transition"] = _transition(patch["transition"])
     if "transition_s" in patch:
         vals["transition_s"] = min(MAX_TRANSITION_S, max(MIN_TRANSITION_S, float(patch["transition_s"])))
+    if "source" in patch:
+        if patch["source"] not in SOURCES:
+            raise PodsmithError("VALIDATION_ERROR", "source must be 'generate' or 'clip'", 422)
+        vals["source"] = patch["source"]
     if vals:
         sets = ", ".join(f"{k}=?" for k in vals)
         with database.transaction() as conn:
@@ -308,6 +324,8 @@ def delete_segment(seg_id: str) -> None:
     for t in seg.get("takes") or []:
         for f in _take_files(t):
             f.unlink(missing_ok=True)
+    for f in _own_files(seg.get("own")):
+        f.unlink(missing_ok=True)
     if seg.get("image_path"):
         Path(seg["image_path"]).unlink(missing_ok=True)
     touch(seg["sequence_id"])
@@ -343,6 +361,128 @@ def _add_take(seg_id: str, take: dict[str, Any]) -> bool:
 def set_error(seg_id: str, message: str | None) -> None:
     with database.transaction() as conn:
         conn.execute("UPDATE sequence_segments SET error=? WHERE id=?", (message, seg_id))
+
+
+# ---- the user's own video -----------------------------------------------------------------------------------------
+
+
+def is_clip(seg: dict[str, Any]) -> bool:
+    return seg.get("source") == "clip"
+
+
+def _own_files(own: dict[str, Any] | None, with_source: bool = True) -> list[Path]:
+    keys = ("clip", "last", "audio", "source") if with_source else ("clip", "last", "audio")
+    return [Path(own[k]) for k in keys if own and own.get(k)]
+
+
+def own_clip(seg: dict[str, Any]) -> dict[str, Any] | None:
+    """The segment's own video, when it uses one and its files are there."""
+    own = seg.get("own") if is_clip(seg) else None
+    return own if own and all(Path(own[k]).exists() for k in ("clip", "last")) else None
+
+
+def used_take(seg: dict[str, Any]) -> dict[str, Any] | None:
+    """What the stitch uses for a segment: its own video, or its selected generated take."""
+    return own_clip(seg) if is_clip(seg) else selected_take(seg)
+
+
+def _frame_count(src: Path) -> int:
+    """Frames the video has at the sequence frame rate (decoded, not read from metadata, which can be missing)."""
+    proc = ffmpeg.run(["-i", str(src), "-map", "0:v:0", "-vf", f"fps={FPS}", "-f", "null", "-"])
+    found = re.findall(r"frame=\s*(\d+)", proc.stderr)
+    return int(found[-1]) if found else 0
+
+
+def fit_clip(src: Path, size: str, folder: Path, stem: str) -> dict[str, Any]:
+    """Fit a video to the sequence: ``stem.mp4`` is every frame but the last at the video's size and frame rate
+    (cropped to fill), with the sound for its player; ``stem.png`` is the last frame, the hand-off a continuing
+    segment starts from (so the continuation neither repeats nor skips a frame); ``stem.flac`` is the sound, if any."""
+    try:
+        info = ffmpeg.probe(src)
+    except PodsmithError as e:
+        raise PodsmithError("UNSUPPORTED_FILE", "That video could not be read", 400) from e
+    streams = info.get("streams", [])
+    if not any(s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic") for s in streams):
+        raise PodsmithError("UNSUPPORTED_FILE", "That file has no video", 400)
+    try:
+        dur = float(info["format"]["duration"])
+    except (KeyError, ValueError):
+        dur = 0.0
+    if dur > MAX_CLIP_S:
+        raise PodsmithError("VALIDATION_ERROR", "That video is longer than 30 minutes", 400)
+    keep = _frame_count(src) - 1
+    if keep < MIN_CLIP_FRAMES:
+        raise PodsmithError("VALIDATION_ERROR", "That video is too short: use at least half a second", 400)
+    width, height, _ = render.SIZES[size]
+    vf = (f"fps={FPS},scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+          f"crop={width}:{height},setsar=1")
+    mp4, png, flac = folder / f"{stem}.mp4", folder / f"{stem}.png", folder / f"{stem}.flac"
+    sound = flac if any(s.get("codec_type") == "audio" for s in streams) else None
+    try:
+        ffmpeg.run(["-i", str(src), "-map", "0:v:0", "-vf", vf, "-frames:v", str(keep), *joins.VIDEO_ENCODE, "-an",
+                    str(mp4)])
+        ffmpeg.run(["-i", str(src), "-map", "0:v:0", "-vf", f"{vf},select='eq(n\\,{keep})'", "-fps_mode",
+                    "passthrough", "-frames:v", "1", str(png)])
+        if not png.exists():
+            raise PodsmithError("UNSUPPORTED_FILE", "Could not read the last frame of that video", 400)
+        if sound is not None:
+            d = keep / FPS
+            ffmpeg.run(["-i", str(src), "-map", "0:a:0", "-af", f"aresample=48000,apad=whole_dur={d:.6f},atrim=0:{d:.6f}",
+                        "-ac", "2", "-c:a", "flac", str(flac)])
+            render.add_sound(mp4, flac, 0.0, d)
+    except BaseException:
+        for f in (mp4, png, flac):
+            f.unlink(missing_ok=True)
+        raise
+    return {"clip": str(mp4), "last": str(png), "audio": str(sound) if sound else None, "keep": keep, "skip": 0,
+            "size": size, "hash": render.file_hash(mp4), "last_hash": render.file_hash(png)}
+
+
+def set_own_clip(seg_id: str, upload: Path, name: str, size: str) -> None:
+    """Use an uploaded video for the segment (fitted to the video), replacing any earlier one. The upload is kept as
+    the clip's source, so it can be fitted again at another size."""
+    seg = get_segment(seg_id)
+    oid = new_id()
+    src = upload.with_name(f"own-{oid}.source{upload.suffix.lower()}")
+    upload.replace(src)
+    try:
+        own = {**fit_clip(src, size, src.parent, f"own-{oid}"), "id": oid, "name": name, "source": str(src)}
+    except BaseException:
+        src.unlink(missing_ok=True)
+        raise
+    _save_own(seg, own)
+
+
+def _save_own(seg: dict[str, Any], own: dict[str, Any], keep_source: bool = False) -> None:
+    with database.transaction() as conn:
+        found = conn.execute("UPDATE sequence_segments SET source='clip', own_json=?, error=NULL, updated_at=? "
+                             "WHERE id=?", (dumps(own), now_iso(), seg["id"])).rowcount
+    old = _own_files(seg.get("own"), with_source=not keep_source)
+    for f in old if found else _own_files(own):  # deleted meanwhile: drop the new files instead
+        f.unlink(missing_ok=True)
+    touch(seg["sequence_id"])
+
+
+def clear_own_clip(seg_id: str) -> None:
+    """Remove the segment's own video (it still uses one: it shows as waiting for a video)."""
+    seg = get_segment(seg_id)
+    with database.transaction() as conn:
+        conn.execute("UPDATE sequence_segments SET own_json=NULL, updated_at=? WHERE id=?", (now_iso(), seg_id))
+    for f in _own_files(seg.get("own")):
+        f.unlink(missing_ok=True)
+    touch(seg["sequence_id"])
+
+
+def _refit(seg: dict[str, Any], size: str) -> None:
+    """Fit a segment's own video again at another video size, from its kept source."""
+    own = seg["own"]
+    src = Path(own.get("source") or "")
+    if not src.exists():
+        return
+    oid = new_id()
+    new = {**fit_clip(src, size, src.parent, f"own-{oid}"), "id": oid, "name": own.get("name") or src.name,
+           "source": str(src)}
+    _save_own(seg, new, keep_source=True)
 
 
 # ---- the chain --------------------------------------------------------------------------------------------------
@@ -407,6 +547,14 @@ def chain(seq: dict[str, Any], segs: list[dict[str, Any]] | None = None) -> list
     prev_clip: tuple[Path, int] | None = None
     out: list[Link] = []
     for i, seg in enumerate(segs):
+        if is_clip(seg):  # the user's own video: always its own shot, ready once it's there
+            own = own_clip(seg)
+            out.append(Link(seg, i, None, own["hash"] if own else None, "ready" if own else "empty"))
+            prev_ok = own is not None
+            prev_last = Path(own["last"]) if own else None
+            prev_hash = own["last_hash"] if own else None
+            prev_clip = (Path(own["clip"]), int(own["keep"])) if own else None
+            continue
         new_shot = i == 0 or seg.get("start_mode") == "new"
         context: tuple[Path, int] | None = None
         if new_shot:
@@ -444,7 +592,7 @@ def needed_for(seq: dict[str, Any], seg_ids: list[str]) -> list[str]:
         j = ln.index
         while not links[j].new_shot:  # walk back through the shot to the nearest segment with a clip
             j -= 1
-            if links[j].seg.get("clip_path"):
+            if links[j].seg.get("clip_path") or is_clip(links[j].seg):  # own videos aren't generated
                 break
             need.add(links[j].seg["id"])
     return [ln.seg["id"] for ln in links if ln.seg["id"] in need]
@@ -471,9 +619,18 @@ def pieces(links: list[Link], keeps: list[int], takes: list[dict[str, Any]] | No
     return out
 
 
+def seg_frames(seg: dict[str, Any]) -> int:
+    """Frames a segment adds: its own video's, or its length's (own videos not added yet count as nothing)."""
+    if is_clip(seg):
+        own = own_clip(seg)
+        return int(own["keep"]) if own else 0
+    return keep_frames(seg["duration_s"])
+
+
 def timeline_frames(links: list[Link]) -> int:
     """Frames in the stitched video at the segments' current lengths (transitions overlap their neighbours)."""
-    return joins.total_frames(pieces(links, [keep_frames(ln.seg["duration_s"]) for ln in links])) if links else 0
+    links = [ln for ln in links if seg_frames(ln.seg)]
+    return joins.total_frames(pieces(links, [seg_frames(ln.seg) for ln in links])) if links else 0
 
 
 def rendering_now(sid: str) -> str | None:
@@ -552,6 +709,10 @@ def generate(sid: str, seg_ids: list[str], data_dir: Path, rc: render.RenderCont
             if link is None:  # deleted while queued
                 continue
             label = f"Segment {link.index + 1}"
+            if is_clip(link.seg):  # the user's own video: nothing to generate
+                if link.status != "ready":
+                    raise PodsmithError("SEQUENCE_GAP", f"{label} uses your own video: add it first", 400)
+                continue
             if link.status == "ready":
                 reused += 1
                 continue
@@ -698,14 +859,25 @@ def stitch(sid: str, data_dir: Path) -> dict[str, Any]:
     """Join every segment's selected take into one MP4, with transitions, fades and sound as set."""
     seq = get(sid)
     st = seq["settings"]
+    size = st["size"]
     links = chain(seq)
     if not links:
         raise PodsmithError("VALIDATION_ERROR", "Add a segment first", 400)
+    no_video = [str(ln.index + 1) for ln in links if is_clip(ln.seg) and ln.status != "ready"]
+    if no_video:
+        raise PodsmithError("SEQUENCE_INCOMPLETE", f"Add your video to segment {', '.join(no_video)} first", 400)
     missing = [str(ln.index + 1) for ln in links if ln.status in ("empty", "waiting")]
     if missing:
         raise PodsmithError("SEQUENCE_INCOMPLETE", f"Generate segment {', '.join(missing)} first", 400)
-    takes = [selected_take(ln.seg) or {} for ln in links]
-    size = st["size"]
+    refit = [ln.seg for ln in links if is_clip(ln.seg) and (own_clip(ln.seg) or {}).get("size") != size]
+    for seg in refit:  # the video size changed since it was added: fit it again from the upload
+        _refit(seg, size)
+    if refit:
+        links = chain(seq)
+    clips = [is_clip(ln.seg) for ln in links]
+    takes = [used_take(ln.seg) or {} for ln in links]
+    if st["sound"] != "generate":  # generated sound only when it's on; your own videos always keep theirs
+        takes = [t if own else {**t, "audio": None} for t, own in zip(takes, clips, strict=True)]
     wrong = [str(ln.index + 1) for ln, t in zip(links, takes, strict=True) if t.get("size") != size]
     if wrong:
         raise PodsmithError("SEQUENCE_SIZE", f"Segment {', '.join(wrong)} was made at a different size; regenerate "
@@ -720,9 +892,10 @@ def stitch(sid: str, data_dir: Path) -> dict[str, Any]:
     work = root(data_dir, sid, "work")
     pic, gen = work / ".picture.mp4", work / ".sound.wav"
     try:
-        joins.picture(parts, pic, work, st["fade_in_s"], st["fade_out_s"])
+        # own videos are encoded differently from ComfyUI's clips, so they can't be stream-copied together
+        joins.picture(parts, pic, work, st["fade_in_s"], st["fade_out_s"], reencode=any(clips))
         sound = None
-        if st["sound"] == "generate" and not (soundtrack and st["soundtrack_mix"] == "replace"):
+        if any(p.audio for p in parts) and not (soundtrack and st["soundtrack_mix"] == "replace"):
             sound = joins.generated_sound(parts, gen, work)
         joins.finish(pic, frames, out, sound, soundtrack, st["soundtrack_mix"], st["fade_in_s"], st["fade_out_s"])
     finally:
