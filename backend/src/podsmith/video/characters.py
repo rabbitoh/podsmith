@@ -179,15 +179,16 @@ def expand(text: str, cast: list[dict[str, Any]], labels: dict[str, str] | None 
     return _LEFTOVER_AT.sub("", out)
 
 
-def picture_prompt(text: str, cast: list[dict[str, Any]], style: str = "") -> tuple[str, list[Path]]:
+def picture_prompt(text: str, cast: list[dict[str, Any]], style: str = "", first: int = 1) -> tuple[str, list[Path]]:
     """The Qwen Image prompt for a shot's starting picture, and the reference pictures it names as <image1>, ...
-    (the named characters that have a picture)."""
+    (the named characters that have a picture). ``first`` numbers them from a later <imageK>, after other references
+    the caller passes first."""
     named = mentioned(text, cast)
     refs = [(c, img) for c in named if (img := image_of(c)) is not None]
-    if len(refs) > qwen.MAX_REFS:
-        raise PodsmithError("VALIDATION_ERROR", f"A picture can show at most {qwen.MAX_REFS} characters with a "
-                            "picture", 400)
-    intro = [f"{_described(c)} looks exactly as in <image{k}>." for k, (c, _) in enumerate(refs, start=1)]
+    if len(refs) + first - 1 > qwen.MAX_REFS:
+        raise PodsmithError("VALIDATION_ERROR", f"A picture can use at most {qwen.MAX_REFS} reference pictures, "
+                            "counting the characters it names that have a picture", 400)
+    intro = [f"{_described(c)} looks exactly as in <image{k}>." for k, (c, _) in enumerate(refs, start=first)]
     labels = {c["name"].lower(): c["name"] for c, _ in refs}  # introduced above: just the name in the scene
     scene = expand(text.strip(), cast, labels)
     parts = []

@@ -16,6 +16,8 @@ const bridge: PodsmithBridge = {
   reveal: (path) => ipcRenderer.invoke('shell:reveal', path),
   openPath: (path) => ipcRenderer.invoke('shell:openPath', path),
   openFolder: (parts) => ipcRenderer.invoke('shell:openFolder', parts),
+  saveCopy: (path, defaultName) => ipcRenderer.invoke('file:saveCopy', path, defaultName),
+  copyImage: (path) => ipcRenderer.invoke('clipboard:copyImage', path),
   installFfmpeg: () => ipcRenderer.invoke('system:installFfmpeg'),
   secrets: {
     status: () => ipcRenderer.invoke('secrets:status'),

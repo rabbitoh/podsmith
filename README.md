@@ -17,6 +17,9 @@ recordings stay on your computer.
 - **Videos from an image:** start from a picture, prompt the video a few seconds at a time (each segment continues
   from where the one before ended, or cuts or fades to a new shot from another picture), with LTX-generated sound if
   you like; keep the takes you like and stitch them into one video.
+- **Images:** make pictures with Qwen Image 2.1 or NoctQ V4 (a fine-tune of it) through your own ComfyUI, from a
+  prompt and optional reference pictures; keep them in a library, save or copy them, or use one as a video's start
+  image, a shot's picture or a character's picture.
 
 **Guides:** [User guide](docs/USER_GUIDE.md) · [Script format](docs/SCRIPT_FORMAT.md) · [Changelog](CHANGELOG.md)
 

@@ -25,7 +25,8 @@ const LABELS: Record<string, string> = {
   peaks: 'Waveform peaks',
   video_render: 'Episode video',
   sequence_render: 'Video segments',
-  sequence_picture: 'Shot picture'
+  sequence_picture: 'Shot picture',
+  image_generate: 'Pictures (Images)'
 }
 
 export function jobLabel(j: Job): string {

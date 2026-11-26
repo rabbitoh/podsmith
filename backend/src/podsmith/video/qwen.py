@@ -10,6 +10,9 @@ prompt as ``<image1>``, ``<image2>``, ... Differences from the template:
 * the output is a temp preview that Podsmith downloads, not a file in the user's output folder.
 
 With no references it is plain text-to-image.
+
+The Images page can swap the diffusion model for a fine-tune of Qwen Image 2.1 that shares its text encoder and VAE
+(``IMAGE_MODELS``); video shot pictures always use the base model.
 """
 
 from __future__ import annotations
@@ -26,6 +29,12 @@ MODELS = {  # loader node, input, file
     "text_encoder": ("CLIPLoader", "clip_name", TEXT_ENCODER),
     "vae": ("VAELoader", "vae_name", VAE),
 }
+# models the Images page offers: key -> (label, diffusion model file). Each shares the text encoder and VAE above.
+IMAGE_MODELS: dict[str, tuple[str, str]] = {
+    "qwen": ("Qwen Image 2.1", UNET),
+    "noctq": ("NoctQ V4", "NoctQ_V4_int8_convrot.safetensors"),
+}
+DEFAULT_MODEL = "qwen"
 REQUIRED_NODES = ["TextEncodeQwenImage21", "QwenImage21Cache"]
 MAX_REFS = 10  # the template's limit (the node takes 16)
 STEPS = 25
@@ -40,6 +49,9 @@ class PictureSpec:
     seed: int
     refs: list[str] = field(default_factory=list)  # reference images in ComfyUI's input folder, <image1> first
     steps: int = STEPS
+    unet: str = UNET  # the diffusion model file (see IMAGE_MODELS)
+    cfg: float = 1.0  # above 1 the negative prompt takes effect (and sampling takes about twice as long)
+    negative: str = ""
 
 
 def canvas(width: int, height: int) -> tuple[int, int]:
@@ -58,15 +70,15 @@ def build(spec: PictureSpec) -> dict[str, Any]:
         return {"class_type": cls, "inputs": inputs}
 
     g: dict[str, Any] = {
-        "qunet": n("UNETLoader", unet_name=UNET, weight_dtype="default"),
+        "qunet": n("UNETLoader", unet_name=spec.unet, weight_dtype="default"),
         "qcache": n("QwenImage21Cache", model=["qunet", 0], device="auto", dtype="default"),
         "qclip": n("CLIPLoader", clip_name=TEXT_ENCODER, type="qwen_image", device="default"),
         "qvae": n("VAELoader", vae_name=VAE),
-        "qenc": n("TextEncodeQwenImage21", clip=["qclip", 0], prompt=spec.prompt, negative_prompt="", resolution=1024,
-                  vae=["qvae", 0]),
+        "qenc": n("TextEncodeQwenImage21", clip=["qclip", 0], prompt=spec.prompt, negative_prompt=spec.negative,
+                  resolution=1024, vae=["qvae", 0]),
         "qempty": n("EmptyLatentImage", width=spec.width, height=spec.height, batch_size=1),
         "qks": n("KSampler", model=["qcache", 0], positive=["qenc", 0], negative=["qenc", 1],
-                 latent_image=["qempty", 0], seed=spec.seed, steps=spec.steps, cfg=1.0, sampler_name="euler",
+                 latent_image=["qempty", 0], seed=spec.seed, steps=spec.steps, cfg=spec.cfg, sampler_name="euler",
                  scheduler="simple", denoise=1.0),
         "qdec": n("VAEDecode", samples=["qks", 0], vae=["qvae", 0]),
         "qsave": n("PreviewImage", images=["qdec", 0]),

@@ -34,6 +34,7 @@ LANES: dict[str, str] = {
     "video_render": "io",  # waits on ComfyUI; holds the GPU via GpuManager.exclusive() for the whole render
     "sequence_render": "io",  # same, for video-sequence segments
     "sequence_picture": "io",  # same, for a shot's starting picture (Qwen Image in ComfyUI)
+    "image_generate": "io",  # same, for the Images page (Qwen Image 2.1 / NoctQ V4 in ComfyUI)
 }
 
 

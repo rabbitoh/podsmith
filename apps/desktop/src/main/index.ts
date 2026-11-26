@@ -1,6 +1,6 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, session } from 'electron'
-import { join, resolve, sep } from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, dialog, shell, session } from 'electron'
+import { basename, extname, join, resolve, sep } from 'node:path'
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { BackendProcess, type BackendInfo } from './backend-process'
 import { getSecret, hasSecret, setSecret } from './secrets'
@@ -144,6 +144,29 @@ function registerIpc(): void {
     if (p !== base && !insideDataDir(p)) return false
     mkdirSync(p, { recursive: true })
     return (await shell.openPath(p)) === ''
+  })
+  // a copy of a file from the data folder (e.g. a picture from the Images page) wherever the user chooses
+  ipcMain.handle('file:saveCopy', async (_e, p: string, defaultName: string) => {
+    if (!insideDataDir(p)) return null
+    const ext = extname(p).slice(1).toLowerCase()
+    const res = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Save a copy',
+      defaultPath: join(app.getPath('pictures'), String(defaultName || basename(p))),
+      filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }] : []
+    })
+    if (res.canceled || !res.filePath) return null
+    copyFileSync(p, res.filePath)
+    return res.filePath
+  })
+  // a PNG from the data folder (the Images page stores every picture as PNG) onto the clipboard
+  ipcMain.handle('clipboard:copyImage', async (_e, p: string) => {
+    if (!insideDataDir(p) || extname(p).toLowerCase() !== '.png') return false
+    try {
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([readFileSync(p)], { type: 'image/png' }) })])
+      return true
+    } catch {
+      return false
+    }
   })
   ipcMain.handle('system:installFfmpeg', async () => {
     // User-initiated from the first-run wizard: winget per-user install of the shared FFmpeg build.

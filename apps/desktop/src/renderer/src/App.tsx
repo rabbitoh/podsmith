@@ -48,11 +48,13 @@ export function App() {
         if (job.project_id && (e.type === 'job.done' || e.type === 'job.failed')) {
           void qc.invalidateQueries({ queryKey: ['project', job.project_id] })
         }
+        if (job.type === 'image_generate') void qc.invalidateQueries({ queryKey: ['images'] })
         if (job.type === 'clean_voice' || job.type === 'design_voice' || job.type === 'preview') {
           void qc.invalidateQueries({ queryKey: ['voices'] })
         }
       }
       if (e.type === 'engine.status') void qc.invalidateQueries({ queryKey: ['engines'] })
+      if (e.type === 'images.changed') void qc.invalidateQueries({ queryKey: ['images'] })
       if (e.type === 'voices.changed') void qc.invalidateQueries({ queryKey: ['voices'] })
       if (e.type === 'line.status' && typeof e.project_id === 'string') {
         void qc.invalidateQueries({ queryKey: ['project', e.project_id, 'lines'] })

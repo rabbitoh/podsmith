@@ -8,6 +8,7 @@ export type Route =
   | { name: 'project'; id: string; tab?: 'script' | 'timeline' | 'mix' | 'export' | 'video' | 'ai' }
   | { name: 'videos' }
   | { name: 'sequence'; id: string }
+  | { name: 'images' }
   | { name: 'settings'; tab?: string }
   | { name: 'first-run' }
 

@@ -29,6 +29,10 @@ export interface PodsmithBridge {
   openPath: (path: string) => Promise<boolean>
   /** open a folder inside the data folder in Explorer: [] is the data folder, ['projects', id] a project's */
   openFolder: (parts: string[]) => Promise<boolean>
+  /** save a copy of a file in the data folder where the user chooses; the new path, or null if cancelled */
+  saveCopy: (path: string, defaultName: string) => Promise<string | null>
+  /** put a picture from the data folder on the clipboard */
+  copyImage: (path: string) => Promise<boolean>
   installFfmpeg: () => Promise<{ ok: boolean; output: string }>
   secrets: {
     status: () => Promise<SecretStatus>
