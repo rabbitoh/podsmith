@@ -16,6 +16,7 @@ const ProjectPage = lazy(() => import('../features/project/ProjectPage'))
 const SequenceList = lazy(() => import('../features/sequences/SequenceList'))
 const SequencePage = lazy(() => import('../features/sequences/SequencePage'))
 const ImagesPage = lazy(() => import('../features/images/ImagesPage'))
+const CharactersPage = lazy(() => import('../features/characters/CharactersPage'))
 const SettingsPage = lazy(() => import('../features/settings/SettingsPage'))
 const FirstRunWizard = lazy(() => import('../features/settings/FirstRunWizard'))
 
@@ -37,6 +38,8 @@ function page(route: Route): ReactNode {
       return <SequencePage key={route.id} id={route.id} />
     case 'images':
       return <ImagesPage />
+    case 'characters':
+      return <CharactersPage />
     case 'settings':
       return <SettingsPage tab={route.tab} />
     case 'first-run':
@@ -88,6 +91,7 @@ export function Shell() {
           <NavItem icon={<Icon.Voices size={18} />} label="Voices" active={top === 'voices'} onClick={() => navigate({ name: 'voices' })} />
           <NavItem icon={<Icon.Film size={18} />} label="Videos" active={top === 'videos'} onClick={() => navigate({ name: 'videos' })} />
           <NavItem icon={<Icon.Image size={18} />} label="Images" active={top === 'images'} onClick={() => navigate({ name: 'images' })} />
+          <NavItem icon={<Icon.Person size={18} />} label="Characters" active={top === 'characters'} onClick={() => navigate({ name: 'characters' })} />
           <div className="flex-1" />
           <NavItem icon={<Icon.Settings size={18} />} label="Settings" active={top === 'settings'} onClick={() => navigate({ name: 'settings' })} />
         </nav>

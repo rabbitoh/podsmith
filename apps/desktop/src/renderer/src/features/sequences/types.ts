@@ -59,6 +59,8 @@ export interface Character {
   name: string
   description: string
   image_url: string | null
+  /** where they're named (the Characters list only) */
+  used_in?: { videos: { id: string; name: string }[]; pictures: number }
 }
 
 export interface SequenceJob {

@@ -9,6 +9,7 @@ export type Route =
   | { name: 'videos' }
   | { name: 'sequence'; id: string }
   | { name: 'images' }
+  | { name: 'characters' }
   | { name: 'settings'; tab?: string }
   | { name: 'first-run' }
 

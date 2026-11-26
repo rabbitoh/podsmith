@@ -75,15 +75,23 @@ test('video sequence editor', async () => {
   await expect(shot.getByRole('img', { name: 'Segment 3 image' })).toBeVisible()
   await expect(shot.getByText('Starts from its own image (a new shot)')).toBeVisible()
 
-  // characters: shared by every video, named with @ in prompts; a shot's picture is made by Qwen Image in ComfyUI
+  // characters live on their own page, shared by every video and the Images page; the video shows a strip of them.
+  // Named with @ in prompts; a shot's picture is made by Qwen Image in ComfyUI
+  await expect(page.getByRole('group', { name: 'Characters' }).getByText('No characters yet')).toBeVisible()
+  await page.getByRole('group', { name: 'Characters' }).getByRole('button', { name: 'Add characters' }).click()
+  await expect(page.getByRole('heading', { name: 'Characters' })).toBeVisible()
   await page.getByLabel('New character name').fill('Mara')
   await page.getByRole('button', { name: 'Add a character' }).click()
   const mara = page.getByRole('group', { name: 'Character Mara' })
   await expect(mara).toBeVisible()
+  await expect(mara.getByText('Not named anywhere yet.')).toBeVisible()
   await mara.getByLabel('Description of Mara').fill('short red hair')
   await mara.getByLabel('Description of Mara').blur()
   await mara.locator('input[type=file]').setInputFiles({ name: 'mara.png', mimeType: 'image/png', buffer: PNG })
   await expect(mara.getByRole('img', { name: 'Mara' })).toBeVisible()
+  await page.getByRole('button', { name: 'Videos', exact: true }).click()
+  await page.getByText('E2E Lighthouse').click()
+  await expect(page.getByRole('group', { name: 'Characters' }).getByText('@Mara')).toBeVisible()
   await shot.getByLabel('Describe the picture for segment 3').fill('@Mara and @Bob on the quay')
   await expect(shot.getByText('Drawn from their pictures: Mara')).toBeVisible()
   await expect(shot.getByText(/@Bob isn't a character/)).toBeVisible()
@@ -97,6 +105,12 @@ test('video sequence editor', async () => {
     .toBe('@Mara and @Bob on the quay')
   const cast = await apiCall<{ id: string; name: string; description: string; image_url: string | null }[]>(page, 'GET', '/characters')
   expect(cast.map((c) => [c.name, c.description, Boolean(c.image_url)])).toEqual([['Mara', 'short red hair', true]])
+  // the Characters page says where she's named, and the video's name leads back to it
+  await page.getByLabel('Prompt for segment 1').blur()
+  await expect.poll(async () => (await apiCall<SeqView>(page, 'GET', `/sequences/${sid}`)).segments[0]!.prompt).toBe('@mara waves from the rocks')
+  await page.getByRole('button', { name: 'Characters', exact: true }).click()
+  await page.getByRole('group', { name: 'Character Mara' }).getByRole('button', { name: 'E2E Lighthouse' }).click()
+  await expect(page.getByRole('region', { name: 'Segment 3' })).toBeVisible()
 
   await page.getByLabel('Sound', { exact: true }).selectOption('generate')
   await page.getByLabel('Same seed for every segment').click() // controlled: flips when the server answers

@@ -7,7 +7,7 @@ import { Icon } from '../../components/icons'
 import { Badge, Button, ConfirmDialog, ErrorBox, Field, IconButton, Input, Progress, Section, Select, Spinner, Textarea } from '../../components/ui'
 import { toast, useUi } from '../../stores/ui'
 import { ComfyPanel, useComfyStatus } from '../video/ComfyPanel'
-import { Characters } from './Characters'
+import { CastStrip } from '../characters/CastStrip'
 import { TRANSITION_OPTIONS, mentions } from './types'
 import type { Character, Segment, SequenceView, SoundtrackMix, StitchResult } from './types'
 
@@ -165,7 +165,7 @@ export default function SequencePage({ id }: { id: string }) {
           <div className="flex flex-col gap-4">
             <StartImage view={v} onView={set} />
             <LookAndSound view={v} onSave={(patch, what) => void call(() => api.put<SequenceView>(`/sequences/${id}`, patch), what)} />
-            <Characters cast={v.characters} onChanged={() => void view.refetch()} />
+            <CastStrip cast={v.characters} />
 
             {segs.map((s) => (
               <SegmentCard
@@ -971,7 +971,7 @@ function MentionNote({ text, cast, pictures }: { text: string; cast: Character[]
       {pictures && without.length > 0 && <span className="text-faint">No picture, described in words: {without.map((c) => c.name).join(', ')}</span>}
       {unknown.length > 0 && (
         <span className="text-warning">
-          {unknown.map((u) => `@${u}`).join(', ')} {unknown.length === 1 ? "isn't a character" : "aren't characters"} yet; add {unknown.length === 1 ? 'it' : 'them'} under Characters
+          {unknown.map((u) => `@${u}`).join(', ')} {unknown.length === 1 ? "isn't a character" : "aren't characters"} yet; add {unknown.length === 1 ? 'it' : 'them'} on the Characters page
         </span>
       )}
     </div>

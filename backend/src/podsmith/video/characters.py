@@ -125,6 +125,39 @@ def delete(cid: str, data_dir: Path) -> None:
     shutil.rmtree(data_dir / "characters" / cid, ignore_errors=True)
 
 
+def usage(cast: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Where each character is named: the videos (segment prompts, picture prompts or the style) and how many
+    library pictures' prompts, by character id."""
+    out: dict[str, dict[str, Any]] = {c["id"]: {"videos": [], "pictures": 0} for c in cast}
+    if not cast:
+        return out
+    by_name = {c["name"].lower(): c["id"] for c in cast}
+
+    def ids(text: str) -> set[str]:
+        return {by_name[c["name"].lower()] for c in mentioned(text or "", cast)}
+
+    seen: dict[str, set[str]] = {cid: set() for cid in out}
+    with database.connect() as conn:
+        rows = conn.execute(
+            "SELECT s.id AS sid, s.name, g.prompt AS text FROM sequence_segments g JOIN sequences s ON s.id = g.sequence_id "
+            "WHERE g.prompt LIKE '%@%' UNION ALL "
+            "SELECT s.id, s.name, g.picture_prompt FROM sequence_segments g JOIN sequences s ON s.id = g.sequence_id "
+            "WHERE g.picture_prompt LIKE '%@%' UNION ALL "
+            "SELECT id, name, settings_json FROM sequences WHERE settings_json LIKE '%@%'").fetchall()
+        pictures = conn.execute("SELECT prompt FROM images WHERE prompt LIKE '%@%'").fetchall()
+    for r in rows:
+        for cid in ids(r["text"]):
+            if r["sid"] not in seen[cid]:
+                seen[cid].add(r["sid"])
+                out[cid]["videos"].append({"id": r["sid"], "name": r["name"]})
+    for r in pictures:
+        for cid in ids(r["prompt"]):
+            out[cid]["pictures"] += 1
+    for u in out.values():
+        u["videos"].sort(key=lambda v: v["name"].lower())
+    return out
+
+
 # ---- @Name in prompts --------------------------------------------------------------------------------------------
 
 

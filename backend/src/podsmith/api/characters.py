@@ -1,4 +1,4 @@
-"""Character routes: the cast shared by every video sequence (see video.characters). Each change returns the whole
+"""Character routes: the cast shared by every video sequence and the Images page (see video.characters). Each change returns the whole
 list."""
 
 from __future__ import annotations
@@ -15,7 +15,9 @@ router = APIRouter()
 
 
 def list_view() -> list[dict[str, Any]]:
-    return character_views()
+    """The cast, each with where it's named (videos, and how many library pictures)."""
+    used = chars.usage(chars.list_all())
+    return [{**c, "used_in": used.get(c["id"], {"videos": [], "pictures": 0})} for c in character_views()]
 
 
 @router.get("/characters")

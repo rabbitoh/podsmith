@@ -369,7 +369,7 @@ function UseOnCharacter({ img, onClose }: { img: ImageItem; onClose: () => void 
       }
     >
       <div className="flex flex-col gap-4">
-        <div className="text-xs text-faint">Characters are shared by every video and named as @Name in prompts; their picture keeps them looking the same from shot to shot.</div>
+        <div className="text-xs text-faint">Characters are shared by your videos and pictures and named as @Name in prompts; their picture keeps them looking the same from shot to shot.</div>
         {cast.isLoading ? (
           <Spinner />
         ) : (

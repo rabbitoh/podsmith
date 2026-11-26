@@ -225,6 +225,14 @@ export const Icon = {
       <path d="M21 16l-5-5-9 9" />
     </Svg>
   ),
+  /** a character: a portrait card */
+  Person: (p: P) => (
+    <Svg {...p}>
+      <rect x="4" y="3" width="16" height="18" rx="2" />
+      <circle cx="12" cy="10" r="3" />
+      <path d="M7.5 18c.7-2.3 2.4-3.5 4.5-3.5s3.8 1.2 4.5 3.5" />
+    </Svg>
+  ),
   Link: (p: P) => (
     <Svg {...p}>
       <path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />

@@ -11,6 +11,8 @@ import pytest
 from conftest import Api
 from test_video import FakeComfy, _png
 
+from podsmith.db import database
+from podsmith.db.database import now_iso
 from podsmith.video import characters as chars
 from podsmith.video import qwen
 from podsmith.video import sequence as sq
@@ -129,3 +131,22 @@ def test_characters_in_prompts_and_pictures(api: Api, tmp_path: Path, fake: Fake
     # deleting a character leaves the name in the prompt, without the @
     api.delete(f"/characters/{joe}")
     assert sq.full_prompt(sq.get(sid), sq.get_segment(s2) | {"prompt": "@Joe waves"}) == "Joe waves"
+
+
+def test_list_says_where_each_character_is_named(api: Api) -> None:
+    mara = api.post("/characters", {"name": "Mara"})[0]["id"]
+    api.post("/characters", {"name": "Joe"})
+    v1 = api.post("/sequences", {"name": "Quay", "size": "768x768"})
+    api.put(f"/sequences/{v1['id']}/segments/{v1['segments'][0]['id']}", {"prompt": "@Mara waves", "picture_prompt": "@mara on the quay"})
+    v2 = api.post("/sequences", {"name": "Attic", "size": "768x768"})
+    api.put(f"/sequences/{v2['id']}", {"style": "35 mm film, @Mara in every shot"})
+    api.post("/sequences", {"name": "Nobody", "size": "768x768"})
+    with database.transaction() as conn:
+        for k, prompt in enumerate(["@Mara at night", "@MARA and @Joe", "a beach"]):
+            conn.execute("INSERT INTO images(id, path, prompt, width, height, created_at) VALUES (?,?,?,?,?,?)",
+                         (f"i{k}", f"x{k}.png", prompt, 64, 64, now_iso()))
+    cast = {c["name"]: c for c in api.get("/characters")}
+    assert [v["name"] for v in cast["Mara"]["used_in"]["videos"]] == ["Attic", "Quay"]  # once each, by name
+    assert cast["Mara"]["used_in"]["pictures"] == 2
+    assert cast["Joe"]["used_in"] == {"videos": [], "pictures": 1}
+    assert cast["Mara"]["id"] == mara

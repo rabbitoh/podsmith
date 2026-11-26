@@ -75,5 +75,28 @@ test('images page', async () => {
   await expect(page.getByText(/Name them in the prompt as <image1>/)).toBeVisible()
 
   await page.screenshot({ path: 'test-results/images-page.png' })
+
+  // the Characters page: the new character has the picture; "Make one" fills a portrait prompt on Images, and
+  // "From Images" gives a character a library picture
+  await page.getByRole('button', { name: 'Characters', exact: true }).click()
+  const master = page.getByRole('group', { name: 'Character Harbour Master' })
+  await expect(master.getByRole('img', { name: 'Harbour Master' })).toBeVisible()
+  await page.getByLabel('New character name').fill('Ada')
+  await page.getByRole('button', { name: 'Add a character' }).click()
+  const ada = page.getByRole('group', { name: 'Character Ada' })
+  await expect(ada.getByText(/No picture yet/)).toBeVisible()
+  await ada.getByRole('button', { name: 'Make one' }).click()
+  await expect(page.getByLabel('Prompt')).toHaveValue(/^A clear portrait of @Ada, from the waist up/)
+  await expect(page.getByText('Ada has no description yet', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: 'Characters', exact: true }).click()
+  await ada.getByRole('button', { name: 'From Images' }).click()
+  await page.getByRole('dialog', { name: 'A picture of @Ada from Images' }).getByRole('button', { name: 'Use harbour' }).click()
+  await expect(ada.getByRole('img', { name: 'Ada' })).toBeVisible()
+  const cast2 = await apiCall<{ name: string; image_url: string | null }[]>(page, 'GET', '/characters')
+  expect(cast2.map((c) => [c.name, Boolean(c.image_url)])).toEqual([
+    ['Ada', true],
+    ['Harbour Master', true]
+  ])
+  await page.screenshot({ path: 'test-results/characters-page.png' })
   await app.close()
 })

@@ -332,7 +332,7 @@ function CreatePanel({ lib, status }: { lib: ImageLibrary; status: ModelStatus |
               Described in words: {named.named.filter((c) => !c.image_url).map((c) => c.name).join(', ')}
             </span>
           )}
-          {named.unknown.length > 0 && <span className="text-warning">{named.unknown.map((u) => `@${u}`).join(', ')}: not a character (add characters on a video&apos;s page)</span>}
+          {named.unknown.length > 0 && <span className="text-warning">{named.unknown.map((u) => `@${u}`).join(', ')}: not a character (add it on the Characters page)</span>}
         </div>
       )}
 
