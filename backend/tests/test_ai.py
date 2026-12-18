@@ -129,3 +129,17 @@ def test_claude_live_outline() -> None:
     o = p.generate(Prompt(SYSTEM, "Cast (use these exact keys):\n- MIA: host\n- JACK: guest\nNo source documents.",
                           "Create an outline with 2 segments totalling 2 minutes about flat whites."), Outline, 4000, None, usage)
     assert len(o.segments) >= 1 and usage.output_tokens > 0
+
+
+def test_script_lines_accept_local_model_near_misses() -> None:
+    """LM Studio answered intensity 2 on every line, which failed the whole segment and cost a slow retry."""
+    from podsmith.ai.schemas import ScriptLine
+
+    assert ScriptLine.model_validate({"kind": "speech", "text": "Hi", "intensity": 2}).intensity == 0.2
+    assert ScriptLine.model_validate({"kind": "speech", "text": "Hi", "intensity": 75}).intensity == 0.75
+    assert ScriptLine.model_validate({"kind": "speech", "text": "Hi", "intensity": -1}).intensity == 0.0
+    assert ScriptLine.model_validate({"kind": "speech", "text": "Hi", "intensity": None}).intensity == 0.5
+    line = ScriptLine.model_validate({"kind": "speech", "text": "Hi", "emotion": "Excitedly"})
+    assert line.emotion == "excited"
+    line = ScriptLine.model_validate({"kind": "speech", "text": "Hi", "emotion": "curious", "direction": "leaning in"})
+    assert line.emotion == "neutral" and line.direction == "leaning in, curious"

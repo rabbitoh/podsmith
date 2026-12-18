@@ -121,18 +121,19 @@ def plan_chunks(text: str, delivery_raw: dict[str, Any] | None, defaults: dict[s
         for chunk in split_sentences(seg_text, caps.max_chars) or [seg_text]:
             plans.append(ChunkPlan(chunk, d_engine, post_speed, pause))
             pause = 0
-    if any(cp.text.strip() for cp in plans):  # drop stretches that were only tags the engine can't voice
-        kept: list[ChunkPlan] = []
-        carry = 0
-        for cp in plans:
-            if cp.text.strip():
-                cp.pause_before_ms += carry
-                carry = 0
-                kept.append(cp)
-            else:
-                carry += cp.pause_before_ms
-        plans = kept
-    return plans, warnings, first, weighted / max(1, total)
+    if not any(cp.text.strip() for cp in plans):
+        raise PodsmithError("NOTHING_TO_SAY", "There are no words to speak: text in [brackets] is never spoken, and "
+                            f"{engine_name} can't voice the tags left", 400)
+    kept: list[ChunkPlan] = []  # drop stretches that were only tags the engine can't voice
+    carry = 0
+    for cp in plans:
+        if cp.text.strip():
+            cp.pause_before_ms += carry
+            carry = 0
+            kept.append(cp)
+        else:
+            carry += cp.pause_before_ms
+    return kept, warnings, first, weighted / max(1, total)
 
 
 def join_pieces(pieces: list[tuple[np.ndarray, int]]) -> np.ndarray:
@@ -248,6 +249,12 @@ def prepare(s: Services, line_id: str, payload: dict[str, Any]) -> Prep | dict[s
     if not s.registry.available(engine_id):
         raise PodsmithError("ENGINE_NOT_INSTALLED", f"Engine '{engine_id}' is not installed", 409)
     manifest = s.registry.manifest(engine_id)
+    spoken, dropped = map_tags(line["text"], manifest.capabilities.nonverbal_tags)
+    if not spoken.strip():  # only [directions] or tags this engine can't voice: the engine would get no text
+        why = (f"{manifest.name} can't voice {', '.join(f'[{t}]' for t in dropped)}" if dropped
+               else "text in [brackets] is a direction and is never spoken")
+        raise PodsmithError("NOTHING_TO_SAY", f"This line has no words to speak ({why}). Add the words, or make it "
+                            "a pause, music or sound cue line instead", 400)
     model = clone_model(s, engine_id)
     params = {**(speaker.get("engine_params") or {}), **(payload.get("params") or {})}
     base_seed = payload.get("seed")

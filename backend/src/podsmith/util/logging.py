@@ -33,7 +33,20 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
+class _DropProactorResets(logging.Filter):
+    """Windows' asyncio logs a full traceback whenever a client drops a connection it was about to close
+    (``_ProactorBasePipeTransport._call_connection_lost`` → ConnectionResetError 10054). It is harmless and was 156 of
+    the 157 errors in a real backend.log, hiding the ones that matter."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        return not (isinstance(exc, ConnectionResetError) and "_call_connection_lost" in record.getMessage())
+
+
 def setup_logging(log_dir: Path, level: str = "INFO") -> None:
+    aio_log = logging.getLogger("asyncio")
+    if not any(isinstance(f, _DropProactorResets) for f in aio_log.filters):
+        aio_log.addFilter(_DropProactorResets())
     log_dir.mkdir(parents=True, exist_ok=True)
     root = logging.getLogger()
     root.setLevel(level)

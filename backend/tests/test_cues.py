@@ -96,3 +96,59 @@ def test_render_with_cues_says_only_the_words(api: Api) -> None:
     api.wait_idle(pid)
     plain = next(ln for ln in api.get(f"/projects/{pid}/lines") if ln["id"] != line["id"])
     assert take["duration_ms"] - plain["take"]["duration_ms"] > 1000
+
+
+def test_bracketed_lines_become_cues_not_speech() -> None:
+    """Whole lines in brackets used to import as speech with nothing to say, and every render of them failed."""
+    res = fmt.parse("HOST: Welcome back.\n"
+                    "[CUE: MUSIC – shift to warmer, slightly more driving bed]\n"
+                    "[CUE: PAUSE – 3 seconds]\n"
+                    "[SFX: soft ambient transition]\n"
+                    "[pause]\n"
+                    "[long pause]\n"
+                    "[Host leans into the microphone]\n"
+                    "[laugh]\n"
+                    "HOST: And we're back.\n")
+    assert [(e.kind, e.cue) for e in res.elements] == [
+        ("speech", None),
+        ("music_cue", {"asset": "shift to warmer, slightly more driving bed"}),
+        ("pause", {"ms": 3000}),
+        ("sfx_cue", {"asset": "soft ambient transition"}),
+        ("pause", {"ms": 500}),
+        ("pause", {"ms": 1200}),
+        ("speech", None),  # [laugh] is a sound the host makes: still theirs to say
+        ("speech", None),
+    ]
+    assert res.elements[-2].speaker == "HOST" and res.elements[-2].text == "[laugh]"
+    assert any("stage direction" in w.message for w in res.warnings)
+    assert any("music cue" in w.message for w in res.warnings)
+
+
+def test_text_files_in_other_encodings_import_cleanly() -> None:
+    from podsmith.script.importers import to_text
+
+    line = "MIA: It’s “fine” – really.\n"
+    for enc in ("utf-8", "utf-8-sig", "cp1252", "utf-16"):
+        assert to_text("script.txt", line.encode(enc)) == line, enc
+
+
+def test_plan_chunks_refuses_text_with_nothing_to_say() -> None:
+    import pytest
+
+    from podsmith.errors import PodsmithError
+
+    caps = Capabilities(clone=True, max_chars=400)
+    with pytest.raises(PodsmithError) as e:
+        plan_chunks("[slower, deliberate] [laugh]", None, None, caps, "Test")  # no laugh tag on this engine
+    assert e.value.code == "NOTHING_TO_SAY"
+
+
+def test_rendering_a_line_of_only_directions_fails_clearly(api: Api) -> None:
+    pid, _ = _make_project(api)
+    api.post(f"/projects/{pid}/import-script/json", {"content": "MIA: [CUE: MUSIC – warmer bed]", "commit": True})
+    api.post(f"/projects/{pid}/render", {})
+    api.wait_idle(pid)
+    line = api.get(f"/projects/{pid}/lines")[0]
+    assert line["status"] == "error"
+    failed = api.get(f"/jobs?status=failed&project_id={pid}")
+    assert failed and json.loads(failed[0]["error"])["code"] == "NOTHING_TO_SAY", failed

@@ -43,11 +43,26 @@ def from_docx(data: bytes) -> str:
     return "\n".join(lines)
 
 
+def decode_text(data: bytes) -> str:
+    """Text file bytes to str. Notepad saves UTF-8, "Unicode" (UTF-16 with a BOM) or "ANSI" (Windows-1252); decoding
+    everything as UTF-8 turned the last two into garbage or replaced every curly quote and dash with '�'."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("cp1252")
+    except UnicodeDecodeError:
+        return data.decode("utf-8", errors="replace")
+
+
 def to_text(filename: str, data: bytes) -> str:
     name = filename.lower()
     if name.endswith(".docx"):
         return from_docx(data)
-    text = data.decode("utf-8-sig", errors="replace")
+    text = decode_text(data)
     if name.endswith((".md", ".markdown")):
         return from_markdown(text)
     return text

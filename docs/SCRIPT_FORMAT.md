@@ -95,6 +95,12 @@ Music and SFX cues take options after the asset name:
 
 `{music: stop}` ends the current music.
 
+A whole line in square brackets is a stage direction, never speech, so scripts written elsewhere import cleanly:
+`[CUE: PAUSE – 3 seconds]`, `[pause]` or `[long pause]` become pauses; `[MUSIC: warm bed]`, `[CUE: SFX – door
+slams]` become music and sound cues named after their description (rename them to an asset in your library to hear
+them); anything else, like `[Host leans in]`, is skipped with a warning. `[laugh]` alone on a line stays a sound the
+current speaker makes.
+
 ## Errors
 
 Import never fails because of one bad line. A malformed modifier (for example `speed=fast`) or cue becomes a warning

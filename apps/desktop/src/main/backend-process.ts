@@ -4,7 +4,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, createWriteStream } from 'node:fs'
+import { existsSync, mkdirSync, createWriteStream, renameSync, rmSync, statSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { app } from 'electron'
 
@@ -23,6 +23,18 @@ export interface StartOptions {
 }
 
 const READY = 'PODSMITH_BACKEND_READY port='
+const STDOUT_LOG_MAX_BYTES = 10_000_000
+
+/** The stdout copy was appended to forever (backend.log itself rotates); keep one previous file, like it does. */
+function rotateLog(path: string): void {
+  try {
+    if (!existsSync(path) || statSync(path).size < STDOUT_LOG_MAX_BYTES) return
+    rmSync(`${path}.1`, { force: true })
+    renameSync(path, `${path}.1`)
+  } catch {
+    // a log we can't rotate (open in an editor, say) just keeps growing; never block startup on it
+  }
+}
 
 export function resourcesRoot(): string {
   if (app.isPackaged) return process.resourcesPath
@@ -136,7 +148,9 @@ export class BackendProcess {
     }
 
     opts.onStatus?.('Starting Podsmith engine…')
-    const log = createWriteStream(join(opts.dataDir, 'logs', 'backend-stdout.log'), { flags: 'a' })
+    const logPath = join(opts.dataDir, 'logs', 'backend-stdout.log')
+    rotateLog(logPath)
+    const log = createWriteStream(logPath, { flags: 'a' })
     const args = ['run', '--project', backendDir, ...(app.isPackaged ? ['--no-sync'] : []), 'podsmith-backend']
     const child = spawn(uv, args, { env, cwd: backendDir, windowsHide: true })
     this.child = child

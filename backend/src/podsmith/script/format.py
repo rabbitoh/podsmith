@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from .cues import is_nonverbal, parse_cue
+
 EMOTIONS = {"neutral", "happy", "excited", "sad", "angry", "fearful", "surprised", "calm", "serious", "sarcastic",
             "whisper", "warm", "playful"}
 DEFAULT_BC_RATIO = 0.6
@@ -18,6 +20,12 @@ _SPEAKER_RE = re.compile(r"^(?P<name>[A-Za-z][\w .'’\-]{0,40}?)\s*(?:\((?P<mod
 _CUE_RE = re.compile(r"^\{\s*(?P<kind>music|sfx|pause)\s*:\s*(?P<body>[^}]*)\}\s*$", re.I)
 _CHAPTER_RE = re.compile(r"^#{1,3}\s*(?:chapter\s*:\s*)?(?P<title>.+?)\s*$", re.I)
 _DURATION_RE = re.compile(r"^(-?\d+(?:\.\d+)?)\s*(ms|s)?$", re.I)
+# A whole line in square brackets, as AI-written and hand-written scripts use for stage directions:
+# "[CUE: MUSIC – warmer bed]", "[SFX: door slams]", "[PAUSE – 3 seconds]", "[Intro music fades]".
+_BRACKET_LINE_RE = re.compile(r"^\[(?P<body>[^\[\]]*)\]$")
+_STAGE_CUE_RE = re.compile(r"^(?:cue\s*[:\-–—]\s*)?(?P<kind>music|sfx|sound effects?|sound|pause|silence|beat)\b"
+                           r"\s*[:\-–—]?\s*(?P<body>.*)$", re.I)
+_STAGE_SECONDS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|s|secs?|seconds?)?\b", re.I)
 
 
 @dataclass
@@ -149,6 +157,33 @@ def _parse_cue(kind: str, body: str, lineno: int, warnings: list[ParseWarning]) 
     return Element(kind="music_cue" if kind == "music" else "sfx_cue", cue=cue)
 
 
+def _stage_direction(body: str, lineno: int, warnings: list[ParseWarning]) -> Element | None:
+    """A whole bracketed line: a music/SFX/pause cue when it says so, otherwise a direction that isn't spoken.
+
+    Without this such lines became speech whose only text was a bracket, which is never spoken, so the engine was
+    sent nothing to say and the render failed."""
+    text = body.strip()
+    if m := _STAGE_CUE_RE.match(text):
+        kind, rest = m.group("kind").lower(), m.group("body").strip(" -–—:")
+        if kind in ("pause", "silence", "beat"):
+            ms = parse_cue(kind).pause_ms or 1000  # same lengths as an inline [pause] / [beat]
+            if d := _STAGE_SECONDS_RE.search(rest):
+                unit = (d.group(2) or "s").lower()
+                ms = int(round(float(d.group(1)) * (1 if unit == "ms" else 1000)))
+            return Element(kind="pause", cue={"ms": ms})
+        if not rest:
+            warnings.append(ParseWarning(lineno, f"skipped '[{text}]': no music or sound named"))
+            return None
+        warnings.append(ParseWarning(lineno, f"'[{text}]' became a {'music' if kind == 'music' else 'sound'} cue "
+                                             f"for '{rest}': rename it to an asset in your library to hear it"))
+        return Element(kind="music_cue" if kind == "music" else "sfx_cue", cue={"asset": rest})
+    cue = parse_cue(text)
+    if cue.pause_ms and not cue.patch:  # "[long pause]", "[pause 2s]"
+        return Element(kind="pause", cue={"ms": cue.pause_ms})
+    warnings.append(ParseWarning(lineno, f"skipped stage direction '[{text}]' (directions in brackets aren't spoken)"))
+    return None
+
+
 def parse(text: str) -> ParseResult:
     elements: list[Element] = []
     warnings: list[ParseWarning] = []
@@ -162,6 +197,11 @@ def parse(text: str) -> ParseResult:
             continue
         if line.startswith("#") and (m := _CHAPTER_RE.match(line)):
             elements.append(Element(kind="chapter", text=m.group("title")))
+            continue
+        # "[laugh]" alone on a line is a sound the speaker makes, so it stays speech
+        if (m := _BRACKET_LINE_RE.match(line)) and not is_nonverbal(m.group("body")):
+            if el := _stage_direction(m.group("body"), lineno, warnings):
+                elements.append(el)
             continue
         m = _SPEAKER_RE.match(line)
         if m and not m.group("text").startswith("//"):
