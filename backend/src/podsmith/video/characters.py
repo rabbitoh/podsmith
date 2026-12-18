@@ -6,7 +6,8 @@ A character has a name, a short look description and a reference picture. Prompt
 * in a segment's prompt (LTX), the first ``@Name`` becomes ``Name (description)`` and later ones ``Name``, so the
   look is described the same way every time without retyping it;
 * in a shot's picture prompt (Qwen Image), each named character with a picture is passed as a reference image and
-  introduced as ``<imageK>``, so the starting picture shows them as they look in their picture.
+  named after the scene as ``<imageK>``, used only for how they look, so the picture shows them in the scene as
+  they look in their picture.
 
 Prompts without ``@`` are left exactly as written, so segments made before characters existed stay up to date.
 Pictures live in ``<data_dir>/characters/<id>/image.png``.
@@ -221,13 +222,18 @@ def picture_prompt(text: str, cast: list[dict[str, Any]], style: str = "", first
     if len(refs) + first - 1 > qwen.MAX_REFS:
         raise PodsmithError("VALIDATION_ERROR", f"A picture can use at most {qwen.MAX_REFS} reference pictures, "
                             "counting the characters it names that have a picture", 400)
-    intro = [f"{_described(c)} looks exactly as in <image{k}>." for k, (c, _) in enumerate(refs, start=first)]
-    labels = {c["name"].lower(): c["name"] for c, _ in refs}  # introduced above: just the name in the scene
-    scene = expand(text.strip(), cast, labels)
-    parts = []
-    if intro:
-        parts.append(" ".join(intro) + " Keep each one's face, hair, body and clothes the same as in their picture.")
-    parts.append(scene)
+    # The scene leads and the pictures are named only for how the characters look. Putting "X (description) looks
+    # exactly as in <image1>" first made Qwen Image redraw the references side by side and ignore the scene (seen on
+    # real Qwen Image 2.1 and NoctQ V4 with two characters, 2026-11-27); this wording gave one picture of the scene.
+    labels = {c["name"].lower(): c["name"] for c, _ in refs}  # the picture shows the look: just the name
+    parts = [expand(text.strip(), cast, labels)]
     if style.strip():
         parts.append(style.strip())
+    if refs:
+        who = [f"{c['name']} is the character in <image{k}>" for k, (c, _) in enumerate(refs, start=first)]
+        listed = who[0] if len(who) == 1 else ", ".join(who[:-1]) + " and " + who[-1]
+        one = len(refs) == 1
+        parts.append(f"{listed}. Use {'their picture' if one else 'their pictures'} only for how they look (face, "
+                     "hair and clothes), not for their pose or background: show them acting out this scene"
+                     f"{'' if one else ' together'} in one new picture.")
     return "\n\n".join(parts), [img for _, img in refs]

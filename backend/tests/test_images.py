@@ -86,8 +86,7 @@ def test_references_come_first_then_characters(api: Api, tmp_path: Path, fake: F
     assert enc["images.image_1"] == ["qref1", 0] and enc["images.image_2"] == ["qref2", 0]
     assert fake.prompts[-1]["qref1"]["inputs"]["image"] == "podsmith_image_ref_1.png"
     assert fake.prompts[-1]["qref2"]["inputs"]["image"] == "podsmith_character_1.png"
-    assert enc["prompt"].startswith("Mara (short red hair) looks exactly as in <image2>.")
-    assert enc["prompt"].endswith("Mara stands in the room from <image1>")
+    assert enc["prompt"].startswith("Mara stands in the room from <image1>\n\nMara is the character in <image2>.")
     made = api.get("/images")["images"][0]
     assert made["refs"] == [ref["id"]] and made["prompt"] == "@Mara stands in the room from <image1>"
 

@@ -48,8 +48,15 @@ def test_picture_prompt_introduces_characters_with_pictures(tmp_path: Path) -> N
     cast = _cast(tmp_path)
     prompt, refs = chars.picture_prompt("@Mara and @Tom on a sofa", cast, "35 mm film")
     assert refs == [Path(cast[0]["image_path"])]  # Tom has no picture: described in words instead
-    assert prompt.startswith("Mara (woman in her 30s, short red hair) looks exactly as in <image1>.")
-    assert "\n\nMara and Tom (a grey cat) on a sofa\n\n35 mm film" in prompt
+    # the scene first (Tom described in words), then Mara named by her picture, for her look only
+    assert prompt == ("Mara and Tom (a grey cat) on a sofa\n\n35 mm film\n\nMara is the character in <image1>. "
+                      "Use their picture only for how they look (face, hair and clothes), not for their pose or "
+                      "background: show them acting out this scene in one new picture.")
+    two = dict(cast[2], image_path=cast[0]["image_path"])  # Tom with a picture too
+    prompt, _ = chars.picture_prompt("@Tom pours @Mara a coffee", [cast[0], two], first=2)
+    assert prompt.startswith("Tom pours Mara a coffee\n\nTom is the character in <image2> and Mara is the character "
+                             "in <image3>. Use their pictures only")
+    assert prompt.endswith("acting out this scene together in one new picture.")
     assert chars.picture_prompt("a quiet beach at dawn", cast) == ("a quiet beach at dawn", [])
 
 
@@ -111,8 +118,8 @@ def test_characters_in_prompts_and_pictures(api: Api, tmp_path: Path, fake: Fake
     assert api.wait_job(v["job_id"], 120)["status"] == "done"
     g = fake.prompts[-1]
     assert g["qenc"]["inputs"]["images.image_1"] == ["qref1", 0] and "images.image_2" not in g["qenc"]["inputs"]
-    assert g["qenc"]["inputs"]["prompt"].startswith("Mara Lee (short red hair) looks exactly as in <image1>.")
-    assert "Mara Lee and Joe at a café table" in g["qenc"]["inputs"]["prompt"] and "podsmith_character_1.png" in fake.uploads
+    assert g["qenc"]["inputs"]["prompt"].startswith("Mara Lee and Joe at a café table")
+    assert "Mara Lee is the character in <image1>." in g["qenc"]["inputs"]["prompt"] and "podsmith_character_1.png" in fake.uploads
     assert (g["qempty"]["inputs"]["width"], g["qempty"]["inputs"]["height"]) == (1024, 1024)
     v = api.get(f"/sequences/{sid}")
     assert v["image_url"] and v["segments"][0]["picture_job"] is None and v["segments"][0]["start_url"]
