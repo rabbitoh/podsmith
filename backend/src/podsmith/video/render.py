@@ -280,7 +280,7 @@ def run_one(c: ComfyClient, src: Path | list[Path] | None, audio: Path | None, p
         prompt=prompt, width=width, height=height, frames=frames, keep=keep, fps=FPS, seed=seed, prefix=prefix,
         text_only=text_only, skip=skip)
     hist = c.wait(c.queue(ltx.build(spec)), check=check)
-    vids, lasts = outputs_of(hist, "save", "gifs"), outputs_of(hist, "savelast", "images")
+    vids, lasts = outputs_of(hist, "save", "images"), outputs_of(hist, "savelast", "images")
     if not vids or not lasts:
         raise PodsmithError("COMFY_FAILED", f"ComfyUI finished but returned no video for {label.lower()}", 502)
     got = (vids[0].get("metadata") or {}).get("frame_count")
@@ -293,6 +293,7 @@ def run_one(c: ComfyClient, src: Path | list[Path] | None, audio: Path | None, p
         c.download(sounds[0], sound.with_name(sound.name + ".tmp")).replace(sound)
     c.download(lasts[0], hand.with_name(hand.name + ".tmp")).replace(hand)
     c.download(vids[0], mp4.with_name(mp4.name + ".tmp")).replace(mp4)
+    c.remove_output(vids[0])  # SaveVideo can only write to ComfyUI's output folder; don't leave every chunk there
 
 
 def add_sound(mp4: Path, sound: Path, start_s: float, dur_s: float) -> None:

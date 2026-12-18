@@ -74,7 +74,7 @@ def test_sequence_chains_segments_and_stitches(api: Api, tmp_path: Path, fake: F
     assert g1["last"]["inputs"]["batch_index"] == 48  # the frame after the clip seeds segment 2
     assert "img1" not in g1 and "saveaudio" not in g1 and "mask" in g1  # one start image, silent audio kept
     # segment 2 continues from segment 1's last 8 frames + hand-off frame, and drops those 8 again
-    assert "img8" in g2 and "img9" not in g2 and g2["pre"]["inputs"]["image"] == ["batch8", 0]
+    assert "img8" in g2 and "img9" not in g2 and g2["pre"]["inputs"]["image"] == ["batch", 0]
     assert g2["empty"]["inputs"]["length"] == 8 + 48 + 1 and g2["keep"]["inputs"]["batch_index"] == 8
     assert {f"podsmith_video_ctx_{k}.png" for k in range(1, 9)} <= set(fake.uploads)
     v = api.get(f"/sequences/{sid}")

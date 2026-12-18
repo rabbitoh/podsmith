@@ -28,7 +28,8 @@ from . import qwen
 
 MAX_NAME = 40
 _NAME_OK = re.compile(r"^\w[\w '.\-]*$")
-_LEFTOVER_AT = re.compile(r"@(?=\w)")  # an @ before a name that isn't (or is no longer) a character
+# an @ starting a word that isn't (or is no longer) a character; not one inside a word, like an email address
+_LEFTOVER_AT = re.compile(r"(?<!\w)@(?=\w)")
 
 
 def folder(data_dir: Path, cid: str) -> Path:
@@ -166,7 +167,9 @@ def _pattern(names: list[str]) -> re.Pattern[str] | None:
     if not names:
         return None
     alts = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-    return re.compile(rf"@({alts})(?![\w'])", re.IGNORECASE)
+    # not followed by a letter (@Tom isn't @Tomato) or by an apostrophe that continues the name (a character "O" isn't
+    # @O'Neil), but a possessive counts: "@Bram's tent" names Bram, so his picture is used
+    return re.compile(rf"@({alts})(?!\w)(?!['’](?![sS]\b)\w)", re.IGNORECASE)
 
 
 def _by_name(cast: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

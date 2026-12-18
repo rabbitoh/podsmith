@@ -62,7 +62,12 @@ def test_graph_trims_to_keep_and_hands_off_the_next_frame() -> None:
     assert g["last"]["inputs"]["batch_index"] == 210
     assert g["empty"]["inputs"]["width"] == 640 and g["empty"]["inputs"]["length"] == 217
     assert g["trim"]["inputs"]["duration"] == pytest.approx(216 / 24)
-    assert g["pre"]["inputs"]["image"] == ["img", 0] and "saveaudio" not in g
+    assert g["pre"]["inputs"]["image"] == ["img", 0] and "saveaudio" not in g and "batch" not in g
+    # ComfyUI's own video nodes (no VideoHelperSuite): H.264 into output/podsmith/
+    assert g["video"]["inputs"] == {"images": ["keep", 0], "fps": 24.0}
+    assert g["save"]["class_type"] == "SaveVideo" and g["save"]["inputs"]["format.codec"] == "h264"
+    assert g["save"]["inputs"]["filename_prefix"] == "podsmith/podsmith/x"
+    assert not any(n["class_type"].startswith("VHS_") for n in g.values())
     with pytest.raises(ValueError):
         ltx.build(SimpleNamespace(**{**spec.__dict__, "frames": 216}))  # type: ignore[arg-type]
     with pytest.raises(ValueError):
@@ -77,8 +82,9 @@ def test_graph_continues_from_frames_and_can_generate_sound() -> None:
                          seed=1, prefix="podsmith/x", skip=8)
     g = ltx.build(spec)
     # nine frames batched in order into the preprocess -> image-to-video nodes
-    assert g["pre"]["inputs"]["image"] == ["batch8", 0]
-    assert g["batch1"]["inputs"] == {"image1": ["img", 0], "image2": ["img1", 0]}
+    assert g["pre"]["inputs"]["image"] == ["batch", 0]
+    assert g["batch"]["class_type"] == "BatchImagesNode"  # not the deprecated ImageBatch chain
+    assert g["batch"]["inputs"] == {f"images.image{k}": ["img" if k == 0 else f"img{k}", 0] for k in range(9)}
     assert [g["img"]["inputs"]["image"]] + [g[f"img{k}"]["inputs"]["image"] for k in range(1, 9)] == frames
     # the 8 overlap frames are dropped; the hand-off is the frame after the kept ones
     assert g["keep"]["inputs"]["batch_index"] == 8 and g["keep"]["inputs"]["length"] == 120
@@ -89,6 +95,30 @@ def test_graph_continues_from_frames_and_can_generate_sound() -> None:
     assert g["adec"]["inputs"]["samples"] == ["sep2", 1] and g["saveaudio"]["inputs"]["audio"] == ["adec", 0]
     with pytest.raises(ValueError):  # no frame left after the kept ones for the hand-off
         ltx.build(SimpleNamespace(**{**spec.__dict__, "keep": 121}))  # type: ignore[arg-type]
+
+
+def test_saved_chunks_are_removed_from_a_local_comfyui_output_folder(tmp_path: Path) -> None:
+    from podsmith.video.comfy import ComfyClient
+
+    out = tmp_path / "ComfyUI-Shared" / "output"
+    (out / "podsmith").mkdir(parents=True)
+    keep_me = tmp_path / "ComfyUI-Shared" / "mine.mp4"
+    keep_me.write_bytes(b"x")
+
+    def stats(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"system": {"argv": ["main.py", "--output-directory", str(out)]}})
+
+    c = ComfyClient("http://127.0.0.1:8000", transport=httpx.MockTransport(stats))
+    chunk = out / "podsmith" / "chunk_00001_.mp4"
+    chunk.write_bytes(b"x")
+    c.remove_output({"filename": chunk.name, "subfolder": "podsmith", "type": "output"})
+    assert not chunk.exists()
+    c.remove_output({"filename": "mine.mp4", "subfolder": "..", "type": "output"})  # never outside the folder
+    assert keep_me.exists()
+    remote = ComfyClient("http://192.168.1.20:8188", transport=httpx.MockTransport(stats))
+    chunk.write_bytes(b"x")
+    remote.remove_output({"filename": chunk.name, "subfolder": "podsmith", "type": "output"})
+    assert chunk.exists()  # another PC's folder: nothing to delete here
 
 
 # ---- render against a fake ComfyUI ---------------------------------------------------------------------------------
@@ -130,7 +160,8 @@ class FakeComfy:
                         "-pix_fmt", "yuv420p", str(mp4)])
             ffmpeg.run(["-f", "lavfi", "-i", f"color=c={colour}:s={w}x{h}", "-frames:v", "1", str(png)])
             outputs: dict[str, Any] = {
-                "save": {"gifs": [{"filename": mp4.name, "subfolder": "", "type": "output", "metadata": {"frame_count": keep}}]},
+                "save": {"images": [{"filename": mp4.name, "subfolder": "podsmith", "type": "output",
+                                     "metadata": {"kind": "video", "frame_count": keep}}], "animated": [True]},
                 "savelast": {"images": [{"filename": png.name, "subfolder": "", "type": "temp"}]}}
             if "saveaudio" in g:  # generated sound: a tone per prompt, covering every generated frame (as LTX does)
                 flac = self.out / f"{pid}.flac"

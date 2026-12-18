@@ -157,3 +157,13 @@ def test_list_says_where_each_character_is_named(api: Api) -> None:
     assert cast["Mara"]["used_in"]["pictures"] == 2
     assert cast["Joe"]["used_in"] == {"videos": [], "pictures": 1}
     assert cast["Mara"]["id"] == mara
+
+
+def test_possessive_mentions_name_the_character() -> None:
+    """"@Bram's tent" used to miss Bram (no description, no reference picture) and silently drop the @."""
+    cast = [{"id": "1", "name": "Tom", "description": "a grey cat"}, {"id": "2", "name": "O", "description": "a robot"},
+            {"id": "3", "name": "O'Neil", "description": "old sailor"}]
+    assert chars.expand("@Tom's tail twitches; @tom yawns", cast) == "Tom (a grey cat)'s tail twitches; Tom yawns"
+    assert [c["name"] for c in chars.mentioned("@Tom’s bowl", cast)] == ["Tom"]
+    assert chars.expand("@O'Neil and @O talk", cast) == "O'Neil (old sailor) and O (a robot) talk"  # still not "O"
+    assert chars.expand("mail me@example.com, @Nobody", cast) == "mail me@example.com, Nobody"

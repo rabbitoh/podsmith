@@ -99,6 +99,8 @@ All engines and models are licensed for commercial use. Install more engines any
 - Start ComfyUI and check the address in the **Video** tab (Comfy Desktop uses port 8000 or 8188).
 - Missing models: open the **LTX-2.3: Image Audio to Video** template in ComfyUI once and let it download them.
 - Out-of-memory errors: close other GPU apps, pick a smaller video size or a shorter chunk length.
+- No custom nodes are needed: Podsmith uses only ComfyUI's built-in nodes. Each generated clip is briefly saved in
+  ComfyUI's `output\podsmith` folder and deleted once Podsmith has it (when ComfyUI runs on the same PC).
 
 **Freeing GPU memory for other apps**
 - **Eject** in the status bar (or **Settings → Engines → GPU memory**) stops Podsmith's speech engines; they reload on

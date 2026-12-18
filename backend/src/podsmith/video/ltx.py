@@ -7,8 +7,11 @@ stage 1 samples at half resolution with the distilled LoRA (8 manual sigmas), th
 Differences from the template, all for chunked long-form rendering:
 * no Gemma prompt enhancer (it would re-run per chunk and change the prompt every time);
 * image resizing happens in Podsmith (centre crop + longest side 1536) before upload;
-* outputs (ComfyUI temp files): ``keep`` frames (after the first ``skip``) as an H.264 MP4 (VHS Video Combine, no
-  audio) and the hand-off frame as PNG, which seeds the next chunk.
+* outputs: ``keep`` frames (after the first ``skip``) as an H.264 MP4 (ComfyUI's own CreateVideo + SaveVideo, no
+  audio; SaveVideo can only write to the output folder, so it goes to ``output/podsmith/`` and Podsmith deletes it
+  after downloading when ComfyUI runs on this PC) and the hand-off frame as a PNG temp file, which seeds the next
+  chunk. Until 2026-12 this used VideoHelperSuite's VHS_VideoCombine (temp output), which the user had to disable
+  because it caused errors in ComfyUI 0.49; Podsmith now needs no custom nodes.
 
 Two extensions for video sequences:
 * the start can be several frames (the last 1 + 8k frames of the clip before) instead of one image. The model then
@@ -34,8 +37,10 @@ MODELS = {  # loader node, input, file
     "upscaler": ("LatentUpscaleModelLoader", "model_name", UPSCALER),
 }
 REQUIRED_NODES = ["LTXVImgToVideoInplace", "LTXVAudioVAEEncode", "LTXVConcatAVLatent", "LTXVLatentUpsampler",
-                  "LTXVCropGuides", "LTXAVTextEncoderLoader", "VHS_VideoCombine", "TrimAudioDuration", "ManualSigmas",
-                  "LTXVEmptyLatentAudio", "LTXVAudioVAEDecode", "PreviewAudio", "ImageBatch"]
+                  "LTXVCropGuides", "LTXAVTextEncoderLoader", "CreateVideo", "SaveVideo", "TrimAudioDuration",
+                  "ManualSigmas", "LTXVEmptyLatentAudio", "LTXVAudioVAEDecode", "PreviewAudio", "BatchImagesNode"]
+OUTPUT_SUBFOLDER = "podsmith"  # SaveVideo's folder inside ComfyUI's output folder
+MAX_START_FRAMES = 50  # BatchImagesNode's limit
 
 STAGE1_SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
 STAGE2_SIGMAS = "0.85, 0.7250, 0.4219, 0.0"
@@ -67,8 +72,8 @@ def build(spec: ChunkSpec) -> dict[str, Any]:
         raise ValueError("frames must be 8k + 1")
     if spec.keep < 1 or spec.skip < 0 or spec.skip + spec.keep >= spec.frames:
         raise ValueError("skip + keep must be less than frames")
-    if not spec.images or (len(spec.images) - 1) % FRAME_STEP:
-        raise ValueError("give 1 + 8k start frames")
+    if not spec.images or (len(spec.images) - 1) % FRAME_STEP or len(spec.images) > MAX_START_FRAMES:
+        raise ValueError(f"give 1 + 8k start frames (at most {MAX_START_FRAMES})")
     if spec.width % 64 or spec.height % 64:
         raise ValueError("width and height must be multiples of 64")
     audio_s = (spec.frames - 1) / spec.fps
@@ -77,11 +82,14 @@ def build(spec: ChunkSpec) -> dict[str, Any]:
         return {"class_type": cls, "inputs": inputs}
 
     extra: dict[str, Any] = {}
-    frames_in = "img"  # several start frames: loaded one by one and batched (the VAE reads a batch as frames)
-    for k, name in enumerate(spec.images[1:], start=1):
-        extra[f"img{k}"] = n("LoadImage", image=name)
-        extra[f"batch{k}"] = n("ImageBatch", image1=[frames_in, 0], image2=[f"img{k}", 0])
-        frames_in = f"batch{k}"
+    frames_in = "img"
+    if len(spec.images) > 1:  # several start frames: loaded one by one and batched (the VAE reads a batch as frames)
+        for k, name in enumerate(spec.images[1:], start=1):
+            extra[f"img{k}"] = n("LoadImage", image=name)
+        # BatchImagesNode replaces the chain of ImageBatch nodes (deprecated); its inputs count from images.image0
+        extra["batch"] = n("BatchImagesNode", **{f"images.image{k}": ["img" if k == 0 else f"img{k}", 0]
+                                                 for k in range(len(spec.images))})
+        frames_in = "batch"
     extra["pre"] = n("LTXVPreprocess", image=[frames_in, 0], img_compression=18)
     if spec.audio is not None:  # keep the given audio: VAE-encoded, noise mask 0
         extra.update({
@@ -137,11 +145,11 @@ def build(spec: ChunkSpec) -> dict[str, Any]:
         "keep": n("ImageFromBatch", image=["dec", 0], batch_index=spec.skip, length=spec.keep),
         # the first frame after the kept ones: the next chunk in the shot starts from it
         "last": n("ImageFromBatch", image=["dec", 0], batch_index=spec.skip + spec.keep, length=1),
-        "save": n("VHS_VideoCombine", images=["keep", 0], frame_rate=float(spec.fps), loop_count=0,
-                  filename_prefix=f"{spec.prefix}", format="video/h264-mp4", pix_fmt="yuv420p", crf=16,
-                  save_metadata=False, trim_to_audio=False, pingpong=False, save_output=False),
-        # temp outputs: Podsmith downloads them, and ComfyUI clears its temp folder on restart instead of keeping
-        # hundreds of chunk files in the user's output folder
+        "video": n("CreateVideo", images=["keep", 0], fps=float(spec.fps)),
+        # H.264 yuv420p at CRF 16, as VHS made it (checked on ComfyUI 0.49.2: dynamic inputs are spelled with dots)
+        "save": n("SaveVideo", video=["video", 0], filename_prefix=f"{OUTPUT_SUBFOLDER}/{spec.prefix}", format="mp4",
+                  **{"format.codec": "h264", "format.codec.encoding": "re-encode", "format.codec.encoding.crf": 16.0}),
+        # temp output: Podsmith downloads it, and ComfyUI clears its temp folder on restart
         "savelast": n("PreviewImage", images=["last", 0]),
         **extra,
     }

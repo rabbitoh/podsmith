@@ -137,6 +137,36 @@ class ComfyClient:
         tmp.replace(dst)
         return dst
 
+    def output_dir(self) -> Path | None:
+        """ComfyUI's output folder when ComfyUI runs on this PC and says where it is (``--output-directory`` or
+        ``--base-directory`` in ``system_stats``' argv, which Comfy Desktop always passes); otherwise None."""
+        if httpx.URL(self.url).host not in ("127.0.0.1", "localhost", "::1"):
+            return None
+        try:
+            argv = [str(a) for a in (self.system_stats().get("system") or {}).get("argv") or []]
+        except PodsmithError:
+            return None
+        for flag, sub in (("--output-directory", ""), ("--base-directory", "output")):
+            if flag in argv[:-1]:
+                folder = Path(argv[argv.index(flag) + 1]) / sub
+                return folder if folder.is_dir() else None
+        return None
+
+    def remove_output(self, ref: dict[str, Any]) -> None:
+        """Delete a file a SaveVideo node wrote to ComfyUI's output folder, once Podsmith has its own copy.
+        ComfyUI has no route for this, so it only works when ComfyUI runs on this PC; otherwise the file stays."""
+        if ref.get("type", "output") != "output":
+            return  # temp files: ComfyUI clears them itself on restart
+        if not hasattr(self, "_output_dir"):
+            self._output_dir = self.output_dir()
+        if self._output_dir is None:
+            return
+        root = self._output_dir.resolve()
+        path = (root / ref.get("subfolder", "") / ref["filename"]).resolve()
+        if path.is_relative_to(root) and path.is_file():
+            with contextlib.suppress(OSError):
+                path.unlink()
+
     def free(self) -> None:
         """Ask ComfyUI to unload its models so Podsmith's speech engines can use the GPU again."""
         try:
