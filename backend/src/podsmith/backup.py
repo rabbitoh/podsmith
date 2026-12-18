@@ -176,11 +176,8 @@ def purge(data_dir: Path, days: int = 30) -> dict[str, int]:
     n_voices = voices.purge_deleted(cutoff)
     with database.connect() as conn:
         rows = conn.execute("SELECT id FROM projects WHERE deleted_at IS NOT NULL AND deleted_at < ?", (cutoff,)).fetchall()
-    for r in rows:
-        shutil.rmtree(data_dir / "projects" / r["id"], ignore_errors=True)
-        with database.transaction() as conn:
-            conn.execute("DELETE FROM takes WHERE line_id IN (SELECT id FROM lines WHERE project_id=?)", (r["id"],))
-            conn.execute("DELETE FROM projects WHERE id=?", (r["id"],))
+    for r in rows:  # left in the trash by versions before deleting became permanent
+        projects.purge_project(r["id"], data_dir)
     with database.transaction() as conn:
         conn.execute("DELETE FROM jobs WHERE status IN ('done','cancelled','failed') AND finished_at < ?", (cutoff,))
     return {"voices": n_voices, "projects": len(rows)}

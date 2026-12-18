@@ -13,6 +13,7 @@ from conftest import Api
 
 from podsmith.audio import ffmpeg
 from podsmith.audio.loudness import integrated_lufs
+from podsmith.config import Config
 
 SCRIPT = """# Chapter: Cold open
 MIA: G'day and welcome back to the show, it's great to have you here.
@@ -249,3 +250,27 @@ def test_eight_speakers_render_and_export_flac_m4a(api: Api) -> None:
         assert float(info["format"]["duration"]) > 5
     codecs = {ffmpeg.probe(o["path"])["streams"][0]["codec_name"] for o in done["result"]["outputs"]}
     assert codecs == {"flac", "aac"}
+
+
+def test_deleting_a_project_is_permanent(api: Api, cfg: Config) -> None:
+    from podsmith.db import database
+
+    pid, _ = _make_project(api)
+    api.post(f"/projects/{pid}/import-script/json", {"content": "MIA: Hello there.\nJACK: Hi Mia.", "commit": True})
+    api.post(f"/projects/{pid}/render", {})
+    api.wait_idle(pid)
+    take_url = api.get(f"/projects/{pid}/lines")[0]["take"]["url"]
+    folder = cfg.data_dir / "projects" / pid
+    assert any(folder.rglob("*.wav"))
+
+    api.delete(f"/projects/{pid}")
+    assert not folder.exists()
+    assert all(p["id"] != pid for p in api.get("/projects"))
+    assert api.raw("GET", f"/projects/{pid}").status_code == 404
+    assert api.raw("GET", take_url.removeprefix("/api/v1")).status_code == 404
+    with database.connect() as conn:
+        for sql in ("SELECT COUNT(*) FROM projects WHERE id=?", "SELECT COUNT(*) FROM lines WHERE project_id=?",
+                    "SELECT COUNT(*) FROM speakers WHERE project_id=?", "SELECT COUNT(*) FROM jobs WHERE project_id=?",
+                    "SELECT COUNT(*) FROM files WHERE path LIKE '%' || ? || '%'"):
+            assert conn.execute(sql, (pid,)).fetchone()[0] == 0, sql
+        assert conn.execute("SELECT COUNT(*) FROM takes").fetchone()[0] == 0

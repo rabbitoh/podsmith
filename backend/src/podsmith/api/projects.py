@@ -12,7 +12,7 @@ from ..errors import PodsmithError
 from ..script import format as sfmt
 from ..script import importers
 from ..util.paths import safe_filename
-from .deps import ok
+from .deps import ok, services
 
 router = APIRouter(prefix="/projects")
 
@@ -45,7 +45,7 @@ def patch_project(pid: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 @router.delete("/{pid}")
 def delete_project(pid: str) -> dict[str, Any]:
-    projects.delete_project(pid)
+    projects.delete_project(pid, services().cfg.data_dir)
     return ok()
 
 

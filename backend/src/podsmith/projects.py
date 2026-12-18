@@ -91,10 +91,29 @@ def touch(pid: str) -> None:
         conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (now_iso(), pid))
 
 
-def delete_project(pid: str) -> None:
+def delete_project(pid: str, data_dir: Path) -> None:
+    """Delete a project permanently: its rows, its jobs and its folder (takes, renders, exports, assets, video)."""
     get_project(pid)
+    purge_project(pid, data_dir)
+
+
+def purge_project(pid: str, data_dir: Path) -> None:
+    """Remove a project for good, whether live or left in the old trash (``deleted_at`` set by earlier versions)."""
+    import shutil
+
+    folder = (data_dir / "projects" / pid).resolve()
     with database.transaction() as conn:
-        conn.execute("UPDATE projects SET deleted_at=? WHERE id=?", (now_iso(), pid))
+        # queued and finished jobs go with the project; a running one is cancelled (its row stays so the worker can
+        # still report on it) and stops at its next check
+        conn.execute("DELETE FROM jobs WHERE project_id=? AND status<>'running'", (pid,))
+        conn.execute("UPDATE jobs SET status='cancelled', finished_at=? WHERE project_id=? AND status='running'",
+                     (now_iso(), pid))
+        # takes have no foreign key (lines point back at them), so they go first; the rest cascade from projects
+        conn.execute("DELETE FROM takes WHERE line_id IN (SELECT id FROM lines WHERE project_id=?)", (pid,))
+        conn.execute("DELETE FROM projects WHERE id=?", (pid,))
+        conn.execute("DELETE FROM files WHERE path LIKE ? ESCAPE '\\'",
+                     (str(folder).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",))
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def duplicate_project(pid: str) -> dict[str, Any]:

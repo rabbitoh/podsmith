@@ -23,7 +23,8 @@ export default function HomePage() {
   const [toDelete, setToDelete] = useState<Project | null>(null)
   const del = useMutation({
     mutationFn: (id: string) => api.del(`/projects/${id}`),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects'] })
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects'] }),
+    onError: (e) => toast.error('Couldn’t delete the project', errorMessage(e))
   })
   const dup = useMutation({
     mutationFn: (id: string) => api.post<Project>(`/projects/${id}/duplicate`),
@@ -167,7 +168,7 @@ export default function HomePage() {
         open={Boolean(toDelete)}
         onClose={() => setToDelete(null)}
         title="Delete project?"
-        message={<>“{toDelete?.name}” will be removed. Rendered audio stays on disk until purged.</>}
+        message={<>“{toDelete?.name}” will be deleted permanently, with its rendered audio and the exports saved in it. Export or back it up first if you want to keep anything. This can’t be undone.</>}
         onConfirm={() => toDelete && del.mutate(toDelete.id)}
       />
     </div>
